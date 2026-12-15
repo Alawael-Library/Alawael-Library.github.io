@@ -506,6 +506,7 @@ function defaultTree() {
   return {
     levels: JSON.parse(JSON.stringify(LEVELS0)),
     subjects: {},
+    lessons: {},
     universities: JSON.parse(JSON.stringify(UNIS0))
   };
 }
@@ -520,6 +521,7 @@ function normalizeTree(v) {
       cardName: String(L.cardName || L.name || ''), stretch: String(L.stretch || '')
     })),
     subjects: (v.subjects && typeof v.subjects === 'object' && !Array.isArray(v.subjects)) ? v.subjects : {},
+    lessons: (v.lessons && typeof v.lessons === 'object' && !Array.isArray(v.lessons)) ? v.lessons : {},
     universities: Array.isArray(v.universities) && v.universities.length ? v.universities : d.universities
   };
 }
@@ -700,7 +702,7 @@ function childrenOf(node) {
       out.push(mkNode({ key: node.key + '|leaf', type: 'section', label: 'الملفات', icon: '🗂️', cls: '', sc: node.sc }));
     }
   } else if (node.type === 'unit') {
-    const lessons = [];
+    const lessons = ((state.tree.lessons || {})[sc.subject + '|' + sc.unit] || []).map(String);
     for (const it of state.items) {
       if (!matchScope(it, sc)) continue;
       const l = lessonOf(it);
@@ -770,14 +772,13 @@ function renderNode(node, depth) {
   }
   const c = document.createElement('span'); const n = countOf(node);
   c.className = 'cnt' + (n ? '' : ' zero'); c.textContent = n; row.appendChild(c);
-  // «+» ظاهر دايمًا على كل مستوى فيه محتوى: المادة، الخانات، الوحدة، الدرس، وخانات الدرس
-  if (node.type === 'subject' || node.type === 'section' || node.type === 'box' || node.type === 'unit' || node.type === 'lesson') {
+  // «+» ظاهر على كل مستوى، والنص بيقول اللي بيحصل فعلًا
+  const plusSpec = plusFor(node);
+  if (plusSpec) {
     const add = document.createElement('button');
     add.className = 'tn-add'; add.type = 'button'; add.textContent = '+';
-    add.title = (node.type === 'section') ? 'إضافة ملف'
-      : (node.type === 'unit') ? 'إضافة خانة في درس'
-      : 'إضافة خانة';
-    add.onclick = e => { e.stopPropagation(); addFlow(node); };
+    add.title = plusSpec.title;
+    add.onclick = e => { e.stopPropagation(); plusSpec.run(); };
     row.appendChild(add);
   }
 
@@ -804,20 +805,11 @@ function renderNode(node, depth) {
       mkBtn('▲', 'طلّع فوق', () => moveSubject(node.sc, node.edit.name, -1), idx <= 0);
       mkBtn('▼', 'نزّل تحت', () => moveSubject(node.sc, node.edit.name, 1), idx < 0 || idx >= list.length - 1);
     }
-    if (node.edit && (node.edit.type === 'level' || node.edit.type === 'stage')) {
-      mkBtn('＋', 'إضافة صف', () => addStage(node.edit.levelId));
-    }
     if (node.edit) {
       mkBtn('✎', 'إعادة تسمية', () => renameNode(node));
       mkBtn('🗑', 'حذف', () => deleteNode(node));
     }
     row.appendChild(acts);
-  }
-  if (node.type === 'term' || node.type === 'track') {
-    const acts = document.createElement('span'); acts.className = 'acts';
-    const add = document.createElement('button'); add.title = 'إضافة مادة'; add.textContent = '＋';
-    add.onclick = e => { e.stopPropagation(); addSubject(node.sc); };
-    acts.appendChild(add); row.appendChild(acts);
   }
 
   row.onclick = () => selectNode(node);
@@ -1035,6 +1027,18 @@ async function deleteItem(it) {
   state.items = state.items.filter(x => x.id !== it.id);
   toast(fileNote || 'اتحذف', fileNote ? 'err' : 'ok'); clearTreeCache(); renderMain(); renderTree();
 }
+/* كل «+» في الشجرة: نصها + اللي بتعمله فعلًا. مفيش زرار بيقول حاجة ويعمل حاجة تانية. */
+function plusFor(node) {
+  if (node.type === 'level' || node.type === 'stage') return { title: 'إضافة صف', run: () => addStage(node.sc.level) };
+  if (node.type === 'term' || node.type === 'track') return { title: 'إضافة مادة', run: () => addSubject(node.sc) };
+  if (node.type === 'subject') return { title: 'إضافة خانة', run: () => addFlow(node) };
+  if (node.type === 'box') return { title: 'إضافة خانة', run: () => addFlow(node) };
+  if (node.type === 'unit') return { title: 'إضافة درس', run: () => addLesson(node.sc) };
+  if (node.type === 'lesson') return { title: 'إضافة خانة', run: () => addFlow(node) };
+  if (node.type === 'section') return { title: 'إضافة ملف', run: () => addFlow(node) };
+  return null;
+}
+
 /* لما تدوس «+» على مستوى مش خانة: بنسأل الخانة اللي الملف هيروح فيها بدل ما نخمّن */
 function addChooser(node) {
   return new Promise(resolve => {
@@ -1363,7 +1367,7 @@ async function changeYear() {
 
 /* ================= تحرير الشجرة (app_config.tree) ================= */
 async function saveTree() {
-  const val = { levels: state.tree.levels, subjects: state.tree.subjects, universities: state.tree.universities };
+  const val = { levels: state.tree.levels, subjects: state.tree.subjects, lessons: state.tree.lessons || {}, universities: state.tree.universities };
   const r = await sb.from('app_config').upsert({ key: 'tree', value: val }, { onConflict: 'key' });
   if (r.error) throw new Error(r.error.message);
   clearTreeCache();
@@ -1385,6 +1389,19 @@ async function addStage(levelId) {
   lv.stages = (lv.stages || []).concat([v]);
   try { await saveTree(); } catch (e) { return toast('مش قادر يحفظ الشجرة: ' + e.message, 'err'); }
   toast('اتضاف: ' + v, 'ok'); renderTree();
+}
+async function addLesson(sc) {
+  const v = await promptDialog({ title: 'إضافة درس', label: 'اسم الدرس', placeholder: 'مثال: الدرس الأول' });
+  if (!v) return;
+  const k = sc.subject + '|' + sc.unit;
+  const cur = ((state.tree.lessons || {})[k] || []).map(String);
+  if (cur.indexOf(v) >= 0) return toast('الدرس موجود بالفعل', 'err');
+  state.tree.lessons = state.tree.lessons || {};
+  state.tree.lessons[k] = cur.concat([v]);
+  try { await saveTree(); } catch (e) { return toast('مش قادر يحفظ: ' + e.message, 'err'); }
+  toast('اتضاف درس: ' + v, 'ok');
+  state.open.add('n|' + sc.subject + '|' + sc.unit);
+  clearTreeCache(); renderTree();
 }
 async function addSubject(sc) {
   if (sc.level === 'university') { toast('مواد الكلية مش بتتضاف من اللوحة — التطبيق بيقراها من محتواه ومن كروت الشاشة.', 'err'); return; }
