@@ -497,7 +497,8 @@ function matchScope(it, sc) {
     if (sc.year && (it.year || '') && String(it.year) !== String(sc.year)) return false;
   } else if (sc.stage && (it.stage || '') !== sc.stage) return false;
   if (sc.track) { const t = trackOf(it); if (t && t !== sc.track) return false; }
-  if (sc.term && !termMatches(it.term, sc.term)) return false;
+  if (sc.term === TERM_BOTH) { if (!isBothTerm(it.term)) return false; }
+  else if (sc.term && !termMatches(it.term, sc.term)) return false;
   if (sc.subject && (it.subject || '') !== sc.subject) return false;
   return true;
 }
@@ -587,6 +588,10 @@ function childrenOf(node) {
       ['الأول', 'الثاني'].forEach(t => {
         out.push(mkNode({ key: 't|' + (sc.faculty || sc.stage) + '|' + (sc.year || '') + '|' + t, type: 'term', label: 'الترم ' + t, icon: '', cls: '', sc: Object.assign({}, sc, { term: t }) }));
       });
+      // فرع «الترمين»: أي ملف يترفع جواه بياخد term='both' ويظهر للطالب في الترمين مع بعض
+      out.push(mkNode({ key: 't|' + (sc.faculty || sc.stage) + '|' + (sc.year || '') + '|' + TERM_BOTH, type: 'term', label: 'الترمين', icon: '', cls: '',
+        note: 'أي ملف هنا بيظهر للطالب في الترم الأول والتاني مع بعض',
+        sc: Object.assign({}, sc, { term: TERM_BOTH }) }));
     }
   } else if (node.type === 'track' || node.type === 'term') {
     subjectsForNode(sc).forEach(s => {
@@ -780,7 +785,7 @@ function pathOf(node) {
     if (sc.stage) parts.push(sc.stage);
     if (sc.track) parts.push('شعبة ' + sc.track);
   }
-  if (sc.term) parts.push('الترم ' + sc.term);
+  if (sc.term) parts.push(termLabel(sc.term));
   if (sc.subject) parts.push(sc.subject);
   if (sc.section === 'units') {
     parts.push('الوحدات والدروس');
