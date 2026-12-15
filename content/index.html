@@ -985,22 +985,46 @@ function pathParts(it) {
   p.push(boxLabelOf(it));
   return p;
 }
-/* سطر واحد تحت اسم الملف — قرار مستر أحمد (١٥/١٢):
-   فيه شعبة  → «أدبي · 2027»
-   من غير شعبة → «ف ١ · 2027» / «ف ٢ · 2027» / «ف ١ و ٢ · 2027»
-   مفيش خانة ولا صف ولا مرحلة ولا مادة. المسار الكامل في التلميح بس. */
+/* سطر واحد تحت اسم الملف بنفس أسلوب التطبيق — قرار مستر أحمد (١٥/١٢):
+   الصف · المادة · الخانة · الشعبة/الترم · السنة
+   مثال: ثالثة ثانوي · الجغرافيا · كتب دراسية · أدبي · 2027
+         أولى ثانوي · التاريخ · مذكرات · ف 1 · 2027
+   كل القيم من الصف المحفوظ على السيرفر — مفيش كتابة يدوية. */
+const ORD_F = { 'الأول': 'أولى', 'الثاني': 'تانية', 'الثالث': 'تالتة', 'الرابع': 'رابعة', 'الخامس': 'خامسة', 'السادس': 'سادسة' };
+const LEVEL_WORD = { primary: 'ابتدائي', prep: 'إعدادي', secondary: 'ثانوي', university: 'جامعة' };
+const SECTION_WORD = { books: 'كتب دراسية', memo: 'مذكرات', review: 'مراجعات', exam: 'امتحانات', online: 'أونلاين', gov: 'حكومي' };
+function stagePhrase(it) {
+  if (it.level === 'university') return 'جامعة';
+  const ord = ORD_F[String(it.stage || '')];
+  const lv = LEVEL_WORD[it.level] || '';
+  if (ord && lv) return ord + ' ' + lv;
+  return [String(it.stage || ''), lv].filter(Boolean).join(' ');
+}
+function boxWord(it) {
+  const d = it.data || {};
+  const b = String(d.box || it.box || '');
+  if (LESSON_BOXES.some(x => x.id === b)) return kindLabel(b);
+  const sec = SUBJECT_BOXES.find(x => x.kind && x.kind === String(it.kind || ''));
+  if (sec) return SECTION_WORD[sec.id] || sec.name;
+  return kindLabel(b || it.kind || '');
+}
 function termShort(v) {
   const t = String(v == null ? '' : v).trim();
-  if (isBothTerm(t)) return '';   // الترمين = السنة بس (زي كتاب الوزارة)
-  if (t === 'الأول') return 'ف ١';
-  if (t === 'الثاني') return 'ف ٢';
-  return '';                      // من غير ترم = نفس الترمين
+  if (t === 'الأول') return 'ف 1';
+  if (t === 'الثاني') return 'ف 2';
+  return ''; // الترمين أو من غير ترم = مفيش فاصل ترم
 }
 function rowLineParts(it) {
   const d = it.data || {};
   const p = [];
-  const head = d.track ? String(d.track) : termShort(it.term);
-  if (head) p.push(head);
+  const st = stagePhrase(it);
+  if (st) p.push(st);
+  if (it.level === 'university' && it.stage) p.push(String(it.stage)); // الكلية
+  if (it.subject) p.push(String(it.subject));
+  p.push(boxWord(it));
+  if (d.track) p.push(String(d.track));
+  const ts = termShort(it.term);
+  if (ts) p.push(ts);
   p.push(it.academic_year ? String(it.academic_year) : 'بدون سنة');
   return p;
 }
