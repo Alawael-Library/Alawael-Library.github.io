@@ -537,16 +537,28 @@ function defaultTree() {
     universities: JSON.parse(JSON.stringify(UNIS0))
   };
 }
+/* أي حقل في الشجرة اللوحة مش بتعدّله بيتحفظ زي ما هو ويرجع زي ما هو عند الحفظ.
+   ده اللي بيمنع إن حفظ من اللوحة يمسح uniYears أو أي مفتاح/حقل زيادة. */
+const TREE_ROOT_KNOWN = ['levels', 'subjects', 'lessons', 'universities'];
+const LEVEL_KNOWN = ['id', 'name', 'short', 'icon', 'stages', 'cardName', 'stretch'];
 function normalizeTree(v) {
   const d = defaultTree();
+  state.treeExtra = {};
+  state.levelExtra = {};
   if (!v || typeof v !== 'object') return d;
+  Object.keys(v).forEach(k => { if (TREE_ROOT_KNOWN.indexOf(k) < 0) state.treeExtra[k] = v[k]; });
   const levels = Array.isArray(v.levels) ? v.levels : (v.levels && Array.isArray(v.levels.levels) ? v.levels.levels : null);
   return {
-    levels: (levels && levels.length ? levels : d.levels).map(L => ({
-      id: String(L.id || ''), name: String(L.name || L.short || ''), short: String(L.short || L.name || ''),
-      icon: String(L.icon || 'user'), stages: Array.isArray(L.stages) ? L.stages.map(String) : [],
-      cardName: String(L.cardName || L.name || ''), stretch: String(L.stretch || '')
-    })),
+    levels: (levels && levels.length ? levels : d.levels).map(L => {
+      const ex = {};
+      Object.keys(L || {}).forEach(k => { if (LEVEL_KNOWN.indexOf(k) < 0) ex[k] = L[k]; });
+      state.levelExtra[String(L.id || '')] = ex;
+      return {
+        id: String(L.id || ''), name: String(L.name || L.short || ''), short: String(L.short || L.name || ''),
+        icon: String(L.icon || 'user'), stages: Array.isArray(L.stages) ? L.stages.map(String) : [],
+        cardName: String(L.cardName || L.name || ''), stretch: String(L.stretch || '')
+      };
+    }),
     subjects: (v.subjects && typeof v.subjects === 'object' && !Array.isArray(v.subjects)) ? v.subjects : {},
     lessons: (v.lessons && typeof v.lessons === 'object' && !Array.isArray(v.lessons)) ? v.lessons : {},
     universities: Array.isArray(v.universities) && v.universities.length ? v.universities : d.universities
@@ -909,6 +921,7 @@ async function loadVis() {
 }
 /* قراءة الصف، تعديل visibility بس، كتابة رجوع — ممنوع نمسح أي مفتاح تاني في ui_home */
 async function persistVis() {
+  if (!(await draftGuard())) throw new Error('اتلغى الحفظ — فيه مسودة مش مطبقة في التطبيق');
   const nodes = Object.keys(state.vis)
     .map(id => ({ k: state.vis[id].k || 'node', id: id, s: Number(state.vis[id].s) }))
     .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
@@ -1059,7 +1072,10 @@ function renderNode(node, depth) {
     row.appendChild(add);
   }
 
-  if (node.edit || node.type === 'stage') {
+  // ✎ و🗑 بيظهروا بس للأنواع اللي ليها تنفيذ فعلي (مرحلة/صف/مادة).
+  // سطر الكلية مكان فيه زرارين بيقولوا «اتنفذ» ومبيعملوش حاجة — اتشالوا.
+  const canEditNode = !!(node.edit && ['level', 'stage', 'subject'].indexOf(node.edit.type) >= 0);
+  if (canEditNode || node.type === 'stage') {
     const acts = document.createElement('span'); acts.className = 'acts';
     const mkBtn = (txt, title, fn, disabled) => {
       const b = document.createElement('button'); b.textContent = txt; b.title = title;
@@ -1082,7 +1098,7 @@ function renderNode(node, depth) {
       mkBtn('▲', 'طلّع فوق', () => moveSubject(node.sc, node.edit.name, -1), idx <= 0);
       mkBtn('▼', 'نزّل تحت', () => moveSubject(node.sc, node.edit.name, 1), idx < 0 || idx >= list.length - 1);
     }
-    if (node.edit) {
+    if (canEditNode) {
       mkBtn('✎', 'إعادة تسمية', () => renameNode(node));
       mkBtn('🗑', 'حذف', () => deleteNode(node));
     }
@@ -1846,9 +1862,48 @@ async function changeYear() {
   await renderYear();
 }
 
+/* ================= مسودة الترس ضد كتابة اللوحة =================
+   التطبيق عنده مسودة (screen_draft أو أي مفتاح فيه draft). لو فيه مسودة مش مطبقة،
+   اللوحة بتقول كده قبل أول حفظ في الجلسة، وتقدر تلغي الحفظ.
+   ملاحظة: شكل المسودة لسه مش معروف بالكامل، فالكشف بيدور على أي مفتاح فيه «draft»
+   وكمان ui_home.screen_draft. أول ما الباني يبعت الشكل، بيتظبط هنا. */
+async function loadDrafts() {
+  state.drafts = [];
+  try {
+    const r = await sb.from('app_config').select('key,value');
+    if (r.error) return;
+    (r.data || []).forEach(row => {
+      const k = String((row && row.key) || '');
+      const v = row && row.value;
+      const filled = v && (typeof v === 'object' ? Object.keys(v).length > 0 : String(v).trim() !== '');
+      if (!filled) return;
+      if (/draft/i.test(k)) state.drafts.push(k);
+      else if (k === 'ui_home' && typeof v === 'object' && v.screen_draft) {
+        const d = v.screen_draft;
+        if (typeof d !== 'object' || Object.keys(d).length) state.drafts.push('ui_home.screen_draft');
+      }
+    });
+  } catch (e) { state.drafts = []; }
+}
+function draftGuard() {
+  if (!state.drafts || !state.drafts.length) return Promise.resolve(true);
+  if (state.draftAcked) return Promise.resolve(true);
+  return confirmDialog({
+    title: 'فيه مسودة مش مطبقة في التطبيق',
+    body: 'التطبيق عنده مسودة لسه ما اطبقتهاش (' + state.drafts.join('، ') + ').\n'
+      + 'الحفظ من اللوحة بينشر على طول، ومش بيشيل المسودة اللي في التطبيق.\n'
+      + 'لو كمّلت، ممكن المسودة القديمة تتداخل مع التغيير الجديد. الأفضل تطبّق أو تلغي المسودة من التطبيق الأول.',
+    ok: 'أعرف وأكمل'
+  }).then(ok => { if (ok) state.draftAcked = true; return !!ok; });
+}
+
 /* ================= تحرير الشجرة (app_config.tree) ================= */
 async function saveTree() {
-  const val = { levels: state.tree.levels, subjects: state.tree.subjects, lessons: state.tree.lessons || {}, universities: state.tree.universities };
+  if (!(await draftGuard())) throw new Error('اتلغى الحفظ — فيه مسودة مش مطبقة في التطبيق');
+  const levels = state.tree.levels.map(L => Object.assign({}, (state.levelExtra || {})[L.id] || {}, L));
+  const val = Object.assign({}, state.treeExtra || {}, {
+    levels: levels, subjects: state.tree.subjects, lessons: state.tree.lessons || {}, universities: state.tree.universities
+  });
   const r = await sb.from('app_config').upsert({ key: 'tree', value: val }, { onConflict: 'key' });
   if (r.error) throw new Error(r.error.message);
   clearTreeCache();
@@ -1991,6 +2046,7 @@ async function deleteNode(node) {
     });
     if (!ok) return;
     dropSubjectKeysForLevel(e.id);
+    if (state.levelExtra) delete state.levelExtra[e.id];
     state.tree.levels = state.tree.levels.filter(L => L.id !== e.id);
     try { await saveTree(); } catch (err) { return toast('مش قادر يحفظ: ' + err.message, 'err'); }
     if (n !== 0) {
@@ -2071,13 +2127,15 @@ async function reload(showToast) {
   try {
     await loadTree();
     await loadVis();
+    await loadDrafts();
     const r = await sb.from('content_items').select('*').order('added', { ascending: false }).limit(5000);
     if (r.error) throw new Error(r.error.message);
     state.items = r.data || [];
     await loadYear();
     clearTreeCache();
     renderTree(); renderMain();
-    if (state.visMissing) banner('لسه مفيش حالات محفوظة على السيرفر — أول ما تغيّر حالة أي عنصر هتبدأ تتحفظ.', 'info');
+    if (state.drafts && state.drafts.length) banner('فيه مسودة مش مطبقة في التطبيق (' + state.drafts.join('، ') + '). الحفظ من اللوحة بينشر على طول ومش بيشيل المسودة.', 'info');
+    else if (state.visMissing) banner('لسه مفيش حالات محفوظة على السيرفر — أول ما تغيّر حالة أي عنصر هتبدأ تتحفظ.', 'info');
     if (showToast) toast('اتحدّث', 'ok');
   } catch (e) {
     banner('مش قادر يقرأ البيانات: ' + e.message, 'err');
