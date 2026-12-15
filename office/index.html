@@ -295,6 +295,7 @@
         <button class="tab" data-view="complaints">الشكاوى <span class="count" id="cComplaints">0</span></button>
         <button class="tab" data-view="inbox">صندوق الرسائل <span class="count" id="cInbox">0</span></button>
         <button class="tab" data-view="message">رسالة للعملاء</button>
+        <button class="tab" data-view="store">المتجر</button>
       </div>
     </nav>
   </header>
@@ -415,6 +416,26 @@
           <button class="btn btn-gold" id="bcSend">إرسال</button>
           <button class="btn" id="bcCopy" style="margin-inline-start:6px">نسخ الإيميلات</button>
           <button class="btn" id="bcMailto" style="margin-inline-start:6px">فتح في برنامج البريد</button>
+        </div>
+      </div>
+    </section>
+    <section class="view" id="view-store">
+      <div class="panel">
+        <div class="panel-head"><h3>المتجر</h3><span class="sub">إشعارات المنتجات</span></div>
+        <div class="panel-body">
+          <div class="banner info show" style="margin-bottom:12px">
+            السويتش ده بيحكم على إشعار «منتج جديد» لما تتنشر منتجات من التطبيق. مقفول افتراضيًا،
+            وبيتخزن على السيرفر في <b>app_config.store_notify</b> — فالتطبيق واللوحة بيقروا نفس القيمة.
+          </div>
+          <div class="field">
+            <label>إشعار المنتجات الجديدة</label>
+            <label class="small" style="display:flex;gap:10px;align-items:center;cursor:pointer">
+              <input type="checkbox" id="storeNotify" style="width:18px;height:18px">
+              <span id="storeNotifyState">جارٍ التحميل…</span>
+            </label>
+          </div>
+          <div class="small muted" id="storeNotifyNote" style="margin-bottom:10px"></div>
+          <button class="btn btn-gold" id="storeNotifySave">حفظ</button>
         </div>
       </div>
     </section>
@@ -1075,6 +1096,7 @@ document.addEventListener('click', async (e) => {
   if (t.matches('.tab')) {
     $$('.tab').forEach(x => x.classList.toggle('active', x === t));
     $$('section.view').forEach(v => v.classList.toggle('active', v.id === 'view-' + t.dataset.view));
+    if (t.dataset.view === 'store') loadStoreNotify();
     return;
   }
   if (t.hasAttribute('data-refresh')) { await loadAll(); toast('اتحدّث'); return; }
@@ -1170,6 +1192,46 @@ document.addEventListener('change', async (e) => {
 
 /* ---------- إشعار للطالب ---------- */
 let notifyCol = null;
+/* ---------- المتجر: سويتش إشعار المنتجات الجديدة (app_config.store_notify) ---------- */
+async function loadStoreNotify(){
+  const el = document.getElementById('storeNotify');
+  const st = document.getElementById('storeNotifyState');
+  if (!el || !st) return;
+  const r = await sb.from('app_config').select('value').eq('key', 'store_notify').maybeSingle();
+  let on = false;
+  if (!r.error && r.data && r.data.value !== null && r.data.value !== undefined) {
+    const v = r.data.value;
+    on = (v === true) || String(v).replace(/"/g, '').trim().toLowerCase() === 'true';
+  }
+  el.checked = on;
+  st.textContent = on ? 'مفتوح' : 'مقفول (الافتراضي)';
+}
+
+async function saveStoreNotify(){
+  const el = document.getElementById('storeNotify');
+  const st = document.getElementById('storeNotifyState');
+  const note = document.getElementById('storeNotifyNote');
+  if (!el || !note) return;
+  const on = !!el.checked;
+  note.style.color = '';
+  note.textContent = 'جارٍ الحفظ…';
+  const r = await sb.from('app_config').upsert({ key: 'store_notify', value: on }, { onConflict: 'key' });
+  if (r.error) { note.style.color = 'var(--red)'; note.textContent = 'مش قادر يحفظ: ' + (r.error.message || ''); return; }
+  if (st) st.textContent = on ? 'مفتوح' : 'مقفول (الافتراضي)';
+  note.textContent = 'اتحفظ على السيرفر: ' + (on ? 'مفتوح' : 'مقفول');
+  toast('اتحفظ');
+}
+
+if (document.readyState === 'loading') {
+  window.addEventListener('DOMContentLoaded', () => {
+    const b = document.getElementById('storeNotifySave');
+    if (b) b.addEventListener('click', saveStoreNotify);
+  });
+} else {
+  const b0 = document.getElementById('storeNotifySave');
+  if (b0) b0.addEventListener('click', saveStoreNotify);
+}
+
 async function notify(studentId, title, body, type){
   if (!studentId) { state.notifyErr = 'مفيش طالب مربوط'; return false; }
   const base = { title, body, type, level: 'normal' };
