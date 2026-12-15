@@ -96,6 +96,9 @@
   .tn .acts button:hover{background:#efe3cd;color:var(--brown)}
   .tn-add{width:22px;height:22px;padding:0;border:1px solid var(--line);background:#fffdf7;border-radius:7px;color:var(--brown);font-size:15px;line-height:1;cursor:pointer;margin-inline-start:2px;flex:0 0 auto}
   .tn-add:hover{background:var(--gold-soft);border-color:var(--gold)}
+  .add-list{display:flex;flex-direction:column;gap:6px;max-height:320px;overflow:auto;margin-bottom:4px}
+  .add-list .add-item{display:flex;justify-content:space-between;align-items:center;gap:10px;width:100%}
+  .add-list .add-cnt{font-size:12px;color:var(--ink-soft);background:#f4ece0;border:1px solid var(--line);border-radius:999px;padding:1px 8px}
   .tn.lvl .lbl{font-weight:700}
   .tn.stg .lbl{font-weight:600}
   .kids{margin-inline-start:14px;border-inline-start:1px dashed #e3d7c3;padding-inline-start:2px}
@@ -767,12 +770,12 @@ function renderNode(node, depth) {
   }
   const c = document.createElement('span'); const n = countOf(node);
   c.className = 'cnt' + (n ? '' : ' zero'); c.textContent = n; row.appendChild(c);
-  // «+» ظاهر دايمًا جنب كل نوع: بيفتح اختيار ملفات والنوع والترم متحددين من الخانة دي
-  if (node.type === 'section' || node.type === 'box') {
+  // «+» ظاهر دايمًا على كل مستوى فيه محتوى: المادة، الخانات، الوحدة، الدرس، وخانات الدرس
+  if (node.type === 'subject' || node.type === 'section' || node.type === 'box' || node.type === 'unit' || node.type === 'lesson') {
     const add = document.createElement('button');
     add.className = 'tn-add'; add.type = 'button'; add.textContent = '+';
     add.title = 'إضافة ملف في «' + node.label + '»';
-    add.onclick = e => { e.stopPropagation(); selectNode(node); setTimeout(() => pickFiles(), 30); };
+    add.onclick = e => { e.stopPropagation(); addFlow(node); };
     row.appendChild(add);
   }
 
@@ -1032,6 +1035,39 @@ async function deleteItem(it) {
   if (r.error) return toast('مش قادر يحذف: ' + r.error.message, 'err');
   state.items = state.items.filter(x => x.id !== it.id);
   toast(fileNote || 'اتحذف', fileNote ? 'err' : 'ok'); clearTreeCache(); renderMain(); renderTree();
+}
+/* لما تدوس «+» على مستوى مش خانة: بنسأل الخانة اللي الملف هيروح فيها بدل ما نخمّن */
+function addChooser(node) {
+  return new Promise(resolve => {
+    const kids = childrenOf(node).filter(k => ['box', 'section', 'unit', 'lesson', 'subject'].indexOf(k.type) >= 0);
+    if (!kids.length) { toast('مفيش خانة تحت «' + (node.label || '') + '» تضيف فيها', 'err'); return resolve(null); }
+    const isTarget = kids.some(k => k.type === 'box' || k.type === 'section');
+    const list = isTarget ? kids.filter(k => k.type === 'box' || k.type === 'section') : kids;
+    const host = $('#modalHost');
+    host.innerHTML = '<div class="modal"><div class="modal-card">'
+      + '<h3>إضافة ملف</h3>'
+      + '<p>«' + esc(node.label || '') + '» — اختار ' + (isTarget ? 'الخانة' : 'اللي تحتها') + ' اللي الملف هيروح فيها.</p>'
+      + '<div class="add-list" id="addList"></div>'
+      + '<div class="modal-acts"><button class="btn" id="addNo">إلغاء</button></div></div></div>';
+    const box = $('#addList');
+    const close = v => { host.innerHTML = ''; resolve(v); };
+    list.forEach(k => {
+      const b = document.createElement('button');
+      b.type = 'button'; b.className = 'btn btn-sm add-item';
+      b.innerHTML = '<span>' + esc(k.label) + '</span><span class="add-cnt">' + countOf(k) + '</span>';
+      b.onclick = () => close(k);
+      box.appendChild(b);
+    });
+    $('#addNo').onclick = () => close(null);
+    $('.modal', host).onclick = e => { if (e.target.classList.contains('modal')) close(null); };
+  });
+}
+async function addFlow(node) {
+  // الخانة اللي بتستقبل ملفات على طول = section. أما «الوحدات والدروس» فجواها وحدات ودروس، فبنسأل الأول.
+  if (node.type === 'section') { selectNode(node); setTimeout(() => pickFiles(), 30); return; }
+  const target = await addChooser(node);
+  if (!target) return;
+  await addFlow(target);
 }
 function filePicker() {
   let inp = document.getElementById('filePick');
