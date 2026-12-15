@@ -139,6 +139,7 @@
   .it .t .path{font-size:12.5px;color:var(--brown);margin-top:3px;line-height:1.7;display:flex;gap:5px;flex-wrap:wrap;align-items:center}
   .it .t .path .sep{color:var(--gold);font-size:10.5px}
   .it .t .path .no{color:var(--red);font-weight:600}
+  .it .cov{width:44px;height:60px;object-fit:cover;border-radius:6px;border:1px solid var(--line);background:#fff;flex:0 0 auto;display:block}
   .it .ops{display:flex;gap:4px;flex-wrap:wrap}
   .tag{font-size:11.5px;padding:1px 7px;border-radius:999px;background:#f4ece0;color:var(--ink-soft);border:1px solid var(--line)}
   .tag.gold{background:var(--gold-soft);border-color:#eadcbe;color:var(--brown)}
@@ -922,6 +923,11 @@ function renderMain() {
   const bOpen = document.createElement('button'); bOpen.className = 'btn btn-sm btn-ghost'; bOpen.textContent = 'تحديث';
   bOpen.onclick = () => reload(true);
   tools.appendChild(bOpen);
+  const bCov = document.createElement('button');
+  bCov.className = 'btn btn-sm btn-ghost'; bCov.textContent = 'ولّد الأغلفة الناقصة';
+  bCov.title = 'يولّد صورة أول صفحة لكل PDF ملوش غلاف — من غير ما يلمس الملفات نفسها';
+  bCov.onclick = () => backfillCovers();
+  tools.appendChild(bCov);
   // اختيار الترم — بيظهر بس لو المكان اللي واقف فيه عنده ترم (الثالث الثانوي شعبة، مفيش عنده ترم)
   if (s.sc && s.sc.term) {
     const tp = document.createElement('span'); tp.className = 'term-pick';
@@ -1038,6 +1044,12 @@ function itemRow(it) {
   d.className = 'it' + (it.active === false ? ' off' : '');
   d.dataset.id = it.id || '';
   d.title = pathParts(it).join(' ‹ '); // المسار الكامل في التلميح
+  const covUrl = String(dOf(it).cover || it.cover || '');
+  if (covUrl) {
+    const im = document.createElement('img');
+    im.className = 'cov'; im.src = covUrl; im.alt = ''; im.loading = 'lazy';
+    d.appendChild(im);
+  }
   const size = dOf(it).size;
   const kind = it.kind || '';
   const t = document.createElement('div'); t.className = 't';
@@ -1233,6 +1245,109 @@ function addUploadRow(file) {
     fail(msg) { el.classList.add('bad'); st.textContent = 'فشل'; el.title = msg; toast(msg, 'err'); }
   };
 }
+/* ================= أغلفة الكتب (أول صفحة PDF) ================= */
+/* pdf.js بيتحمّل من CDN أول مرة بس، ومش بيوقف فتح اللوحة ولا الرفع. */
+const PDFJS_VER = '3.11.174';
+let pdfjsWait = null;
+function loadPdfJs() {
+  if (window.pdfjsLib) return Promise.resolve(window.pdfjsLib);
+  if (pdfjsWait) return pdfjsWait;
+  pdfjsWait = new Promise((res, rej) => {
+    const s = document.createElement('script');
+    s.src = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@' + PDFJS_VER + '/build/pdf.min.js';
+    s.onload = () => {
+      try { window.pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@' + PDFJS_VER + '/build/pdf.worker.min.js'; } catch (_) {}
+      res(window.pdfjsLib);
+    };
+    s.onerror = () => { pdfjsWait = null; rej(new Error('مكتبة قراءة PDF ما اتحمّلتش (النت؟)')); };
+    document.head.appendChild(s);
+  });
+  return pdfjsWait;
+}
+const COVER_W = 600;
+async function makeCoverBlob(fileOrBlob) {
+  const lib = await loadPdfJs();
+  const buf = await fileOrBlob.arrayBuffer();
+  const doc = await lib.getDocument({
+    data: new Uint8Array(buf),
+    // خطوط PDF القياسية من نفس الـCDN — من غيرها الـPDF النصّي ممكن يستنى خط مش موجود
+    standardFontDataUrl: 'https://cdn.jsdelivr.net/npm/pdfjs-dist@' + PDFJS_VER + '/standard_fonts/'
+  }).promise;
+  try {
+    const page = await doc.getPage(1);
+    const v0 = page.getViewport({ scale: 1 });
+    const scale = Math.max(0.2, Math.min(2, COVER_W / (v0.width || COVER_W)));
+    const vp = page.getViewport({ scale: scale });
+    const cv = document.createElement('canvas');
+    cv.width = Math.max(1, Math.round(vp.width)); cv.height = Math.max(1, Math.round(vp.height));
+    const ctx = cv.getContext('2d');
+    ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, cv.width, cv.height);
+    await page.render({ canvasContext: ctx, viewport: vp }).promise;
+    const blob = await new Promise(r => cv.toBlob(r, 'image/jpeg', 0.8));
+    if (!blob) throw new Error('مقدرتش أحوّل الصفحة لصورة');
+    return blob;
+  } finally { try { doc.destroy(); } catch (_) {} }
+}
+async function uploadCover(id, blob) {
+  const key = 'covers/' + id + '.jpg';
+  const token = state.session ? state.session.access_token : SUPABASE_KEY;
+  const r = await fetch(SUPABASE_URL + '/storage/v1/object/' + BUCKET + '/' + key, {
+    method: 'POST',
+    headers: { apikey: SUPABASE_KEY, Authorization: 'Bearer ' + token, 'Content-Type': 'image/jpeg', 'cache-control': 'max-age=31536000' },
+    body: blob
+  });
+  if (!r.ok) {
+    const txt = String(await r.text().catch(() => ''));
+    if (!/exist|duplicate|already/i.test(txt)) throw new Error('رفع الغلاف فشل (' + r.status + ')');
+  }
+  return SUPABASE_URL + '/storage/v1/object/public/' + BUCKET + '/' + key;
+}
+function isPdfFile(f) { return /pdf/i.test(String(f && f.type || '')) || /\.pdf$/i.test(String(f && f.name || '')); }
+function isPdfItem(it) { return /\.pdf($|\?)/i.test(String(it && it.file || '')); }
+/* بيولّد الغلاف بعد ما الصف يتكتب — أي فشل هنا مش بيفشّل الرفع */
+async function genCoverFor(it, blobOrFile, quiet) {
+  try {
+    const blob = await Promise.race([
+      makeCoverBlob(blobOrFile),
+      new Promise((_, rej) => setTimeout(() => rej(new Error('توليد الغلاف خد وقت أطول من اللازم')), 30000))
+    ]);
+    const url = await uploadCover(it.id, blob);
+    const data = Object.assign({}, dOf(it), { cover: url, coverW: COVER_W });
+    const r = await sb.from('content_items').update({ data: data }).eq('id', it.id);
+    if (r.error) throw new Error(r.error.message);
+    it.data = data;
+    const live = state.items.find(x => x.id === it.id);
+    if (live) live.data = data;
+    if (state.sel) renderMain();
+    if (!quiet) toast('غلاف «' + String(it.title || '') + '» اتجهّز', 'ok');
+    return true;
+  } catch (e) {
+    toast('غلاف «' + String(it.title || '') + '» ما اتولّدش: ' + (e && e.message ? e.message : e), 'err');
+    return false;
+  }
+}
+/* تدوير الأغلفة الناقصة للملفات الموجودة */
+async function backfillCovers() {
+  const need = state.items.filter(it => isPdfItem(it) && !String(dOf(it).cover || it.cover || ''));
+  if (!need.length) return toast('كل الملفات اللي عليها غلاف جاهزة — مفيش ناقص', 'ok');
+  const ok = await confirmDialog({
+    title: 'توليد الأغلفة الناقصة',
+    ok: 'ابدأ',
+    body: 'هيتولّد غلاف لـ ' + need.length + ' ملف من أول صفحة كل PDF، ويتحفظ في التخزين ويتكتب في الصف. الرفع مش هيتأثر، والشغل بيكمّل في الخلفية.'
+  });
+  if (!ok) return;
+  let done = 0, bad = 0;
+  for (const it of need) {
+    try {
+      const resp = await fetch(String(it.file));
+      if (!resp.ok) throw new Error('تحميل الملف فشل (' + resp.status + ')');
+      const blob = await resp.blob();
+      const good = await genCoverFor(it, blob, true);
+      if (good) done++; else bad++;
+    } catch (e) { bad++; toast('«' + String(it.title || '') + '»: ' + (e && e.message ? e.message : e), 'err'); }
+  }
+  toast('الأغلفة: ' + done + ' تمام' + (bad ? ' · ' + bad + ' فشل' : ''), bad ? '' : 'ok');
+}
 function buildRow(file, sc, url, id) {
   const title = file.name.replace(/\.[^.]+$/, '').trim() || file.name;
   let kind, data = { size: file.size, mime: file.type || '', via: 'panel' };
@@ -1287,7 +1402,9 @@ function uploadOne(file, sc) {
         const q = await sb.from('content_items').select('*').eq('id', id).limit(1);
         saved = (q.data && q.data[0]) ? q.data[0] : row;
       }
-      ui.ok(); state.items.unshift(saved); resolve(true);
+      ui.ok(); state.items.unshift(saved);
+      if (isPdfFile(file)) genCoverFor(saved, file); // في الخلفية — مش بيوقف الرفع
+      resolve(true);
     };
     xhr.onerror = () => { ui.fail('مشكلة شبكة أثناء الرفع'); resolve(false); };
     xhr.send(file);
