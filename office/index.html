@@ -547,6 +547,14 @@ function statusOf(o){
 }
 function kindOf(o){ return KINDS[o.kind] || o.kind || '—'; }
 function howOf(o){ return HOWS[o.how] || o.receive_method || ''; }
+/* ٠.١.٢٢٦: أوردر محتاج تسعير توصيل — توصيل للبيت/بريد من غير سعر محسوب (زي فوق ٣٠ كج) */
+function needsDeliveryPrice(o){
+  const how = String(o.receive_method || o.how || '');
+  const home = (how === 'home' || how === 'postal');
+  const fee = (o.delivery_fee === null || o.delivery_fee === undefined || o.delivery_fee === '');
+  return home && fee;
+}
+function kgOf(g){ const n = Number(g); if (!isFinite(n) || n <= 0) return ''; return (Math.round(n / 100) / 10) + ' كجم'; }
 function isNewOrder(o){ return o.status === 'preparing' && !o.accepted_at; }
 function fullName(s){ return ((s && (s.first_name || '')) + ' ' + (s && (s.last_name || ''))).trim() || (s && s.email) || 'بدون اسم'; }
 function phoneOf(s){ return (s && (s.phone || s.mobile)) || ''; }
@@ -638,7 +646,7 @@ async function loadAll(){
   try {
     const [students, orders, items, complaints, cmsgs, threads, smsgs, events] = await Promise.all([
       sb.from('students').select('id,first_name,last_name,email,phone,mobile,address,level,stage,created_at,last_seen,first_open_at').order('created_at', { ascending: false }).limit(5000),
-      sb.from('orders').select('id,student_id,order_no,status,kind,how,created_at,updated_at,accepted_at,ready_at,contacted_at,received_at,rejected_at,cancelled_at,not_received_reason,receive_method,cancel_reason,reject_reason,paid_amount,expected_amount,paid_price,items_json,total,notes,contact_phone,contact_address,file_paths').order('created_at', { ascending: false }).limit(5000),
+      sb.from('orders').select('id,student_id,order_no,status,kind,how,created_at,updated_at,accepted_at,ready_at,contacted_at,received_at,rejected_at,cancelled_at,not_received_reason,receive_method,cancel_reason,reject_reason,paid_amount,expected_amount,paid_price,items_json,total,notes,contact_phone,contact_address,file_paths,delivery_fee,weight_grams,delivery_zone_id').order('created_at', { ascending: false }).limit(5000),
       sb.from('order_items').select('id,order_id,title,qty,price,unit_price').limit(10000),
       sb.from('complaints').select('id,student_id,order_id,subject,body,created_at,reply,replied_at,resolved_at,status').order('created_at', { ascending: false }).limit(2000),
       sb.from('complaint_messages').select('id,complaint_id,body,created_at,author,role').order('created_at', { ascending: true }).limit(5000),
@@ -920,6 +928,8 @@ function orderRow(o){
       </span>
     </div>
     ${its.length ? '<div class="items">' + its.map(itemLine).join(' • ') + '</div>' : ''}
+    ${needsDeliveryPrice(o) ? '<div class="items" style="background:var(--amber-soft);padding:7px 10px;border-radius:9px;margin-top:6px;color:var(--amber);font-weight:700">محتاج تسعير توصيل' + (kgOf(o.weight_grams) ? ' — الوزن ' + kgOf(o.weight_grams) : '') + '</div>' : ''}
+    ${(!needsDeliveryPrice(o) && num(o.delivery_fee)) ? '<div class="items">التوصيل: ' + money(o.delivery_fee) + (kgOf(o.weight_grams) ? ' — الوزن ' + kgOf(o.weight_grams) : '') + '</div>' : ''}
     <div class="items">
       ${howOf(o) ? esc(howOf(o)) : ''}
       ${o.contact_phone ? ' • ' + esc(o.contact_phone) : ''}
@@ -927,6 +937,8 @@ function orderRow(o){
       ${files ? ' • ' + files + ' ملف مرفق' : ''}
       ${num(o.paid_amount) ? ' • مدفوع ' + money(o.paid_amount) : ''}
     </div>
+    ${(Array.isArray(o.file_paths) && o.file_paths.length) ? '<div class="items">ملف الأوردر: ' + o.file_paths.map(function(u){ return '<a href="' + esc(u) + '" target="_blank" rel="noopener">تحميل الملف</a>' }).join(' • ') + '</div>' : ''}
+    ${String(JSON.stringify(o.items_json || '')).indexOf('نسخة بالتعديل') >= 0 ? '<div class="items" style="background:var(--blue-soft);padding:7px 10px;border-radius:9px;margin-top:6px;color:var(--blue);font-weight:700">نسخة بالتعديل — فيها كتابة/تظليل من العميل</div>' : ''}
     ${o.reject_reason ? '<div class="items">سبب الرفض: ' + esc(o.reject_reason) + '</div>' : ''}
     ${o.cancel_reason ? '<div class="items">سبب الإلغاء: ' + esc(o.cancel_reason) + '</div>' : ''}
     ${o.not_received_reason ? '<div class="items">سبب عدم الاستلام: ' + esc(o.not_received_reason) + '</div>' : ''}
