@@ -181,6 +181,41 @@
   .tn.st2 .lbl{opacity:.6}
   .it.dim{opacity:.8;background:#fdf8ee}
   .vis-hint{font-size:11px;color:var(--ink-soft);white-space:nowrap;margin-inline-end:2px}
+
+  /* ---------- إعدادات النصوص والشريط والأسعار ---------- */
+  .modal-wide{max-width:1000px;max-height:90vh;display:flex;flex-direction:column;padding:0}
+  .modal-wide h3{padding:18px 22px 4px;margin:0;font-size:17px}
+  .set-hint{padding:0 22px 12px;margin:0;font-size:12.5px;color:var(--ink-soft);line-height:1.75}
+  .set-body{overflow:auto;padding:2px 22px 12px;min-height:0}
+  .set-section{border-top:1px solid var(--line);padding:14px 0 8px}
+  .set-section h4{margin:0 0 12px;font-size:14px;color:var(--brown)}
+  .set-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px 16px}
+  @media (max-width:820px){ .set-grid{grid-template-columns:1fr} }
+  .set-field{display:flex;flex-direction:column;gap:5px;min-width:0}
+  .set-field span{font-size:12.5px;color:var(--ink-soft)}
+  .set-field input,.set-field select{padding:8px 10px;border:1px solid var(--line);border-radius:9px;background:#fffdf9;outline:none;font-size:13.5px;width:100%}
+  .set-field input:focus,.set-field select:focus{border-color:var(--gold);box-shadow:0 0 0 3px var(--gold-soft)}
+  .set-field small{font-size:11px;color:#9b8a74}
+  .set-field select{cursor:pointer}
+  .hicons{display:flex;gap:16px;flex-wrap:wrap;padding:6px 2px}
+  .hicon{display:flex;align-items:center;gap:6px;font-size:13px;color:var(--ink);cursor:pointer}
+  .hicon input{width:16px;height:16px;accent-color:var(--gold)}
+  .set-note{margin-top:12px;font-size:12px;color:var(--ink-soft);background:#fffdf7;border:1px dashed #e2d6c0;border-radius:9px;padding:8px 11px}
+  .tabhead{display:grid;grid-template-columns:26px 240px 120px 78px 62px minmax(0,1fr);gap:8px;padding:0 0 7px;font-size:11.5px;color:var(--ink-soft);border-bottom:1px solid var(--line)}
+  .tabhead span:nth-child(1),.tabhead span:nth-child(4),.tabhead span:nth-child(5){text-align:center}
+  .tabrow{display:grid;grid-template-columns:26px 240px 120px 78px 62px minmax(0,1fr);gap:8px;align-items:center;padding:7px 0;border-bottom:1px dashed #eee4d4}
+  .tabrow .ord{font-size:12px;color:var(--ink-soft);text-align:center}
+  .tabrow input,.tabrow select{padding:7px 9px;border:1px solid #dcd0bb;border-radius:8px;background:#fffdf9;font-size:13px;min-width:0;text-align:right}
+  .tabrow select{cursor:pointer}
+  .tabrow .vst button{display:flex}
+  .tbtns{display:flex;gap:4px;justify-content:center}
+  .tabrow .vst{justify-content:center}
+  .tbtns button{width:26px;height:26px;border:1px solid var(--line);background:#fffdf7;border-radius:7px;color:var(--brown);cursor:pointer}
+  .tbtns button:hover{background:var(--gold-soft)}
+  .set-foot{display:flex;align-items:center;gap:10px;padding:14px 22px;border-top:1px solid var(--line);background:#fffdf7;border-radius:0 0 16px 16px}
+  .set-msg{font-size:12.5px;color:var(--ink-soft)}
+  .set-msg.err{color:var(--red);font-weight:600}
+  .set-msg.ok{color:var(--green);font-weight:600}
   .it .ops{align-items:center}
 </style>
 </head>
@@ -211,6 +246,7 @@
     <div class="grow"></div>
     <span class="pill" id="staffPill">…</span>
     <span class="whoami" id="whoami"></span>
+    <button class="btn btn-sm" id="settingsBtn" title="النصوص والأسماء والشريط السفلي واللوجو وأسعار الطباعة">النصوص والشريط</button>
     <button class="btn btn-sm" id="notifyBtn" title="إشعار لكل الطلبة في التطبيق">إشعار للجميع</button>
     <button class="btn btn-sm" id="refreshBtn" title="تحديث البيانات من السيرفر">تحديث</button>
     <button class="btn btn-sm" id="logoutBtn">خروج</button>
@@ -1862,6 +1898,250 @@ async function changeYear() {
   await renderYear();
 }
 
+/* ================= النصوص والشريط السفلي وأسعار الطباعة =================
+   التخزين: ui_home.texts، ui_home.chrome، و app_config.print_prices.
+   قاعدة الدمج: أي مفتاح غايب أو فاضي = القيمة الافتراضية (شكل التطبيق الحالي).
+   أي مفتاح أو حقل مش في الشاشة دي بيتحفظ زي ما هو ومش بيتغيّر. */
+const SET_TEXTS = [
+  { k: 'term.thirdSecondary', label: 'اسم تالتة ثانوي (بدل كلمة الترم)', def: 'تالتة ثانوي' },
+  { k: 'screen.stages', label: 'عنوان شاشة الصفوف', def: 'الصفوف' },
+  { k: 'screen.subjects', label: 'عنوان شاشة المواد', def: 'المواد' },
+  { k: 'screen.units', label: 'عنوان شاشة الوحدات', def: 'الوحدات' },
+  { k: 'screen.lessons', label: 'عنوان شاشة الدروس', def: 'الدروس' },
+  { k: 'screen.chooseTerm', label: 'عنوان اختيار الفصل الدراسي', def: 'اختار الفصل الدراسي' },
+  { k: 'section.books', label: 'اسم قسم الكتب', def: 'الكتب' },
+  { k: 'section.memo', label: 'اسم قسم المذكرات', def: 'المذكرات' },
+  { k: 'section.review', label: 'اسم قسم المراجعات', def: 'المراجعات' },
+  { k: 'section.exam', label: 'اسم قسم الامتحانات', def: 'الامتحانات' },
+  { k: 'section.online', label: 'اسم قسم أونلاين', def: 'أونلاين' },
+  { k: 'section.gov', label: 'اسم قسم حكومي', def: 'حكومي' },
+  { k: 'print.pickStyle', label: 'نص اختيار طريقة الطباعة', def: 'دوس هنا عشان تختار الملف هيتطبع ازاي' },
+  { k: 'print.uploadTitle', label: 'عنوان رفع ملف للطباعة', def: 'حمّل ملف من جهازك' },
+  { k: 'print.uploadHint', label: 'النص تحت عنوان الرفع', def: 'اختار ملف واحد أو أكثر' },
+  { k: 'print.color', label: 'زر ألوان', def: 'ألوان' },
+  { k: 'print.bw', label: 'زر أبيض وأسود', def: 'أبيض وأسود' },
+  { k: 'print.sidesDouble', label: 'زر وش وضهر', def: 'وش وضهر' },
+  { k: 'print.sidesSingle', label: 'زر وش بس', def: 'وش بس' },
+  { k: 'print.packWrap', label: 'زر تغليف', def: 'تغليف' },
+  { k: 'print.packBox', label: 'زر تكعيب', def: 'تكعيب' },
+  { k: 'print.packStaple', label: 'زر تدبيس', def: 'تدبيس' },
+  { k: 'print.packNone', label: 'زر لا شيء', def: 'لا شيء' }
+];
+const SET_TABS_DEFAULT = [
+  { id: 'home', label: 'الرئيسية', icon: 'home', state: 0 },
+  { id: 'store', label: 'المتجر', icon: 'store', state: 0 },
+  { id: 'pen', label: 'الكتابة', icon: 'pen', state: 0 },
+  { id: 'books', label: 'الكتب', icon: 'books', state: 0 },
+  { id: 'print', label: 'طباعة', icon: 'print', state: 0 },
+  { id: 'library', label: 'المكتبة', icon: 'bookmark', state: 0 },
+  { id: 'camera', label: 'سكانر', icon: 'camera', state: 2 }
+];
+const SET_LOGO_DEFAULT = { side: 'mid', y: 50, size: 160 };
+const SET_LOGO_SIDES = [['mid', 'في النص'], ['right', 'يمين'], ['left', 'شمال']];
+const SET_LOGO_Y = [0, 100];
+const SET_LOGO_SIZE = [80, 320];
+const SET_ICONS = ['home', 'store', 'pen', 'books', 'print', 'bookmark', 'doc', 'bell', 'user', 'play', 'folder', 'eye', 'globe', 'book', 'camera', 'rotate', 'heart'];
+const SET_HEADER_ICONS = ['fav', 'bell', 'clock', 'account'];
+const SET_PRICES = [
+  { k: 'colorDouble', label: 'ألوان — وش وضهر', def: 65 },
+  { k: 'colorSingle', label: 'ألوان — وش بس', def: 60 },
+  { k: 'bwDouble', label: 'أبيض وأسود — وش وضهر', def: 50 },
+  { k: 'bwSingle', label: 'أبيض وأسود — وش بس', def: 45 },
+  { k: 'wrap', label: 'تغليف', def: 5 },
+  { k: 'box', label: 'تكعيب', def: 10 },
+  { k: 'staple', label: 'تدبيس', def: 0 }
+];
+
+function setMsg(txt, cls) {
+  const m = $('#setMsg');
+  if (!m) return;
+  m.textContent = txt || '';
+  m.className = 'set-msg ' + (cls || '');
+}
+function setIconOptions(cur) {
+  const list = SET_ICONS.slice();
+  if (cur && list.indexOf(cur) < 0) list.push(cur);
+  return list.map(n => '<option value="' + esc(n) + '"' + (n === cur ? ' selected' : '') + '>' + esc(n) + '</option>').join('');
+}
+function renderSetTabs() {
+  const box = $('#setTabs');
+  if (!box) return;
+  box.innerHTML = state.setTabs.map((t, i) => {
+    const d = SET_TABS_DEFAULT.find(x => x.id === t.id) || { label: t.label, icon: t.icon };
+    const chips = [0, 1, 2].map(sv => '<button type="button" class="v' + sv + (Number(t.state) === sv ? ' on' : '') + '" data-st="' + sv + '" title="' + VIS_TITLE[sv] + '">'
+      + (sv === 0 ? '✓' : sv === 1 ? '👁' : '✗') + '</button>').join('');
+    return '<div class="tabrow" data-i="' + i + '">'
+      + '<span class="ord">' + (i + 1) + '</span>'
+      + '<input class="tab-label" maxlength="40" placeholder="' + esc(d.label || '') + '" value="' + esc(t.label || '') + '" title="اسم التاب">'
+      + '<select class="tab-icon" title="أيقونة التاب">' + setIconOptions(t.icon || (d.icon || '')) + '</select>'
+      + '<span class="vst wide">' + chips + '</span>'
+      + '<span class="tbtns"><button type="button" data-mv="-1" title="طلّع فوق">▲</button><button type="button" data-mv="1" title="نزّل تحت">▼</button></span>'
+      + '</div>';
+  }).join('');
+  Array.prototype.forEach.call(box.querySelectorAll('.tabrow'), (row, i) => {
+    row.querySelector('.tab-label').oninput = e => { state.setTabs[i].label = e.target.value; };
+    row.querySelector('.tab-icon').onchange = e => { state.setTabs[i].icon = e.target.value; };
+    Array.prototype.forEach.call(row.querySelectorAll('.vst button'), b => {
+      b.onclick = () => { state.setTabs[i].state = Number(b.dataset.st); renderSetTabs(); };
+    });
+    row.querySelector('[data-mv="-1"]').onclick = () => moveSetTab(i, -1);
+    row.querySelector('[data-mv="1"]').onclick = () => moveSetTab(i, 1);
+  });
+}
+function moveSetTab(i, d) {
+  const j = i + d, a = state.setTabs;
+  if (j < 0 || j >= a.length) return;
+  const t = a[i]; a[i] = a[j]; a[j] = t;
+  renderSetTabs();
+}
+async function openSettings() {
+  const u = await sb.from('app_config').select('value').eq('key', 'ui_home').limit(1);
+  if (u.error) return toast('مش قادر أقرا الإعدادات: ' + u.error.message, 'err');
+  const p = await sb.from('app_config').select('value').eq('key', 'print_prices').limit(1);
+  if (p.error) return toast('مش قادر أقرا أسعار الطباعة: ' + p.error.message, 'err');
+  const ui = (u.data && u.data[0] && u.data[0].value) || {};
+  const prices = (p.data && p.data[0] && p.data[0].value) || {};
+  state.setBase = { ui: ui, prices: prices };
+  const texts = (ui.texts && typeof ui.texts === 'object' && !Array.isArray(ui.texts)) ? ui.texts : {};
+  const chrome = (ui.chrome && typeof ui.chrome === 'object' && !Array.isArray(ui.chrome)) ? ui.chrome : {};
+  state.setTabs = (Array.isArray(chrome.tabs) && chrome.tabs.length)
+    ? chrome.tabs.map(t => ({ id: String(t.id || ''), label: String(t.label || ''), icon: String(t.icon || ''), state: Number(t.state) || 0 }))
+    : JSON.parse(JSON.stringify(SET_TABS_DEFAULT));
+  const oldLogo = (chrome.logo && typeof chrome.logo === 'object') ? chrome.logo : {};
+  const logoSide = String(chrome.logoSide || oldLogo.side || SET_LOGO_DEFAULT.side);
+  const logoY = (chrome.logoY != null) ? chrome.logoY : (oldLogo.y != null ? oldLogo.y : SET_LOGO_DEFAULT.y);
+  const logoSize = (chrome.logoSize != null) ? chrome.logoSize : (oldLogo.size != null ? oldLogo.size : SET_LOGO_DEFAULT.size);
+  const curIcons = Array.isArray(chrome.headerIcons) ? chrome.headerIcons.map(String) : SET_HEADER_ICONS.slice();
+
+  const textFields = SET_TEXTS.map(t =>
+    '<label class="set-field"><span>' + esc(t.label) + '</span>'
+    + '<input data-text="' + esc(t.k) + '" maxlength="40" placeholder="' + esc(t.def) + '" value="' + esc(texts[t.k] || '') + '"></label>'
+  ).join('');
+  const priceFields = SET_PRICES.map(pr =>
+    '<label class="set-field"><span>' + esc(pr.label) + '</span>'
+    + '<input data-price="' + esc(pr.k) + '" inputmode="numeric" placeholder="' + esc(String(pr.def)) + '" value="' + esc(prices[pr.k] == null ? '' : String(prices[pr.k])) + '"></label>'
+  ).join('');
+
+  const host = $('#modalHost');
+  host.innerHTML = '<div class="modal"><div class="modal-card modal-wide">'
+    + '<h3>النصوص والشريط السفلي وأسعار الطباعة</h3>'
+    + '<p class="set-hint">أي خانة تسيبها فاضية أو ترجّعها زي اللي هي عليه = التطبيق يستخدم القيمة الافتراضية، واللي هي شكله الحالي بالحرف. '
+    + 'أي حاجة مش في الشاشة دي مش بتتغيّر، وأي مفتاح موجود مش من ضمنها بيفضل زي ما هو.</p>'
+    + '<div class="set-body">'
+    + '<section class="set-section"><h4>النصوص والأسماء</h4><div class="set-grid">' + textFields + '</div></section>'
+    + '<section class="set-section"><h4>الشريط السفلي</h4>'
+    + '<div class="tabhead"><span>#</span><span>اسم التاب</span><span>الأيقونة</span><span>الحالة</span><span>الترتيب</span></div>'
+    + '<div id="setTabs"></div></section>'
+    + '<section class="set-section"><h4>اللوجو</h4><div class="set-grid">'
+    + '<label class="set-field"><span>مكان اللوجو</span><select data-logo="side">'
+    + SET_LOGO_SIDES.map(p => '<option value="' + p[0] + '"' + (String(logoSide) === p[0] ? ' selected' : '') + '>' + esc(p[1]) + ' (' + p[0] + ')</option>').join('')
+    + '</select></label>'
+    + '<label class="set-field"><span>ارتفاع اللوجو (٠-١٠٠)</span><input data-logo="y" inputmode="numeric" placeholder="' + esc(String(SET_LOGO_DEFAULT.y)) + '" value="' + esc(String(logoY == null ? '' : logoY)) + '"></label>'
+    + '<label class="set-field"><span>حجم اللوجو (٨٠-٣٢٠)</span><input data-logo="size" inputmode="numeric" placeholder="' + esc(String(SET_LOGO_DEFAULT.size)) + '" value="' + esc(String(logoSize == null ? '' : logoSize)) + '"></label>'
+    + '</div>'
+    + '<div class="set-field" style="margin-top:14px"><span>أيقونات الهيدر (الترتيب زي ما هو)</span><div class="hicons">'
+    + SET_HEADER_ICONS.map(n => '<label class="hicon"><input type="checkbox" data-hicon="' + n + '"' + (curIcons.indexOf(n) >= 0 ? ' checked' : '') + '> ' + esc(n) + '</label>').join('')
+    + '</div></div>'
+    + '<div class="set-note">فاصل الشريط (divider): محفوظ زي ما هو (' + (chrome.divider === false ? 'مقفول' : 'مفتوح') + ') — التطبيق هيربطه بعدين.</div>'
+    + '</section>'
+    + '<section class="set-section"><h4>أسعار الطباعة</h4><div class="set-grid">' + priceFields + '</div></section>'
+    + '</div>'
+    + '<div class="set-foot"><button class="btn btn-primary" id="setSave">حفظ</button>'
+    + '<button class="btn btn-ghost" id="setCancel">إلغاء</button>'
+    + '<span class="set-msg" id="setMsg"></span></div>'
+    + '</div></div>';
+  renderSetTabs();
+  $('#setCancel').onclick = () => { host.innerHTML = ''; };
+  $('#setSave').onclick = () => saveSettings();
+}
+function arNum(n) { return String(n).replace(/[0-9]/g, d => '٠١٢٣٤٥٦٧٨٩'[+d]); }
+function intOrNull(v) {
+  const t = String(v == null ? '' : v).trim();
+  if (t === '') return null;
+  const n = Number(t);
+  if (!isFinite(n) || Math.floor(n) !== n || n < 0) return NaN;
+  return n;
+}
+async function saveSettings() {
+  const base = state.setBase || { ui: {}, prices: {} };
+  const curUi = base.ui || {}, curPrices = base.prices || {};
+  const curTexts = (curUi.texts && typeof curUi.texts === 'object') ? curUi.texts : {};
+  const curChrome = (curUi.chrome && typeof curUi.chrome === 'object') ? curUi.chrome : {};
+
+  // النصوص: مفتاح جديد ممنوع، وأي مفتاح مش في المواصفة بيتحفظ زي ما هو
+  const nextTexts = Object.assign({}, curTexts);
+  let bad = '';
+  Array.prototype.forEach.call(document.querySelectorAll('#modalHost [data-text]'), inp => {
+    const k = inp.getAttribute('data-text');
+    const v = String(inp.value || '').trim();
+    const def = (SET_TEXTS.find(x => x.k === k) || {}).def || '';
+    if (v.length > 40) bad = bad || ('النص أطول من ٤٠ حرف: ' + k);
+    if (!v || v === def) delete nextTexts[k]; else nextTexts[k] = v;
+  });
+
+  // الأسعار: أرقام صحيحة موجبة
+  const nextPrices = Object.assign({}, curPrices);
+  Array.prototype.forEach.call(document.querySelectorAll('#modalHost [data-price]'), inp => {
+    const k = inp.getAttribute('data-price');
+    const def = (SET_PRICES.find(x => x.k === k) || {}).def;
+    const n = intOrNull(inp.value);
+    if (Number.isNaN(n)) { bad = bad || ('السعر لازم رقم صحيح موجب: ' + k); return; }
+    nextPrices[k] = (n == null) ? def : n;
+  });
+
+  // اللوجو
+  const sideEl = document.querySelector('#modalHost [data-logo="side"]');
+  const yEl = document.querySelector('#modalHost [data-logo="y"]');
+  const sizeEl = document.querySelector('#modalHost [data-logo="size"]');
+  const side = sideEl ? String(sideEl.value || '').trim() : SET_LOGO_DEFAULT.side;
+  if (SET_LOGO_SIDES.every(p => p[0] !== side)) bad = bad || 'مكان اللوجو لازم يكون واحد من: mid / right / left';
+  const ny = yEl ? intOrNull(yEl.value) : null;
+  if (yEl && Number.isNaN(ny)) bad = bad || 'ارتفاع اللوجو لازم رقم صحيح';
+  else if (yEl && ny != null && (ny < SET_LOGO_Y[0] || ny > SET_LOGO_Y[1])) bad = bad || ('ارتفاع اللوجو لازم يكون بين ' + arNum(SET_LOGO_Y[0]) + ' و' + arNum(SET_LOGO_Y[1]));
+  const ns = sizeEl ? intOrNull(sizeEl.value) : null;
+  if (sizeEl && Number.isNaN(ns)) bad = bad || 'حجم اللوجو لازم رقم صحيح';
+  else if (sizeEl && ns != null && (ns < SET_LOGO_SIZE[0] || ns > SET_LOGO_SIZE[1])) bad = bad || ('حجم اللوجو لازم يكون بين ' + arNum(SET_LOGO_SIZE[0]) + ' و' + arNum(SET_LOGO_SIZE[1]));
+
+  const prevIcons = Array.isArray(curChrome.headerIcons) ? curChrome.headerIcons.map(String) : SET_HEADER_ICONS.slice();
+  const picked = [];
+  Array.prototype.forEach.call(document.querySelectorAll('#modalHost [data-hicon]'), cb => { if (cb.checked) picked.push(cb.getAttribute('data-hicon')); });
+  const nextIcons = prevIcons.filter(n => picked.indexOf(n) >= 0).concat(picked.filter(n => prevIcons.indexOf(n) < 0));
+
+  const tabs = state.setTabs.map(t => ({ id: String(t.id || ''), label: String(t.label || ''), icon: String(t.icon || ''), state: Number(t.state) || 0 }));
+  const nextChrome = Object.assign({}, curChrome, {
+    tabs: tabs,
+    headerIcons: nextIcons,
+    headerStates: (curChrome.headerStates && typeof curChrome.headerStates === 'object' && !Array.isArray(curChrome.headerStates)) ? curChrome.headerStates : {},
+    logoSide: side || SET_LOGO_DEFAULT.side,
+    logoY: (ny == null) ? SET_LOGO_DEFAULT.y : ny,
+    logoSize: (ns == null) ? SET_LOGO_DEFAULT.size : ns,
+    divider: (typeof curChrome.divider === 'boolean') ? curChrome.divider : true
+  });
+  delete nextChrome.logo;
+
+  if (bad) return setMsg(bad, 'err');
+
+  const nextUi = Object.assign({}, curUi, { texts: nextTexts, chrome: nextChrome });
+
+  // التحقق: الحفظ مش بيمسح أي مفتاح موجود مش من ضمن اللي بنعدّله
+  const lost = [];
+  Object.keys(curUi).forEach(k => { if (!(k in nextUi)) lost.push('ui_home.' + k); });
+  Object.keys(curChrome).forEach(k => { if (k !== 'logo' && !(k in nextChrome)) lost.push('ui_home.chrome.' + k); });
+  Object.keys(curTexts).forEach(k => { if (!(k in nextTexts) && !SET_TEXTS.some(x => x.k === k)) lost.push('ui_home.texts.' + k); });
+  Object.keys(curPrices).forEach(k => { if (!(k in nextPrices)) lost.push('print_prices.' + k); });
+  if (lost.length) return setMsg('الحفظ اتوقف: هيتمسح ' + lost.join('، '), 'err');
+
+  try { if (!(await draftGuard())) return setMsg('الحفظ اتلغى — فيه مسودة مش مطبقة في التطبيق', 'err'); }
+  catch (e) { return setMsg('الحفظ اتلغى', 'err'); }
+
+  const r1 = await sb.from('app_config').upsert({ key: 'ui_home', value: nextUi }, { onConflict: 'key' });
+  if (r1.error) return setMsg('مش قادر يحفظ: ' + r1.error.message, 'err');
+  const r2 = await sb.from('app_config').upsert({ key: 'print_prices', value: nextPrices }, { onConflict: 'key' });
+  if (r2.error) return setMsg('النصوص اتحفظت، بس أسعار الطباعة ما اتحفظتش: ' + r2.error.message, 'err');
+  $('#modalHost').innerHTML = '';
+  toast('اتحفظ', 'ok');
+}
+
 /* ================= مسودة الترس ضد كتابة اللوحة =================
    التطبيق عنده مسودة (screen_draft أو أي مفتاح فيه draft). لو فيه مسودة مش مطبقة،
    اللوحة بتقول كده قبل أول حفظ في الجلسة، وتقدر تلغي الحفظ.
@@ -2168,6 +2448,7 @@ $('#logoutBtn').addEventListener('click', async () => {
 });
 $('#refreshBtn').addEventListener('click', () => reload(true));
 $('#notifyBtn').addEventListener('click', () => sendNotifyAll());
+$('#settingsBtn').addEventListener('click', () => openSettings());
 $('#expandAll').addEventListener('click', () => {
   const walk = nodes => nodes.forEach(n => { state.open.add(n.key); const k = childrenOf(n); if (k.length) walk(k); });
   walk(rootNodes()); renderTree();
