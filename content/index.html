@@ -991,22 +991,23 @@ function pathParts(it) {
    مفيش خانة ولا صف ولا مرحلة ولا مادة. المسار الكامل في التلميح بس. */
 function termShort(v) {
   const t = String(v == null ? '' : v).trim();
-  if (isBothTerm(t)) return 'ف ١ و ٢';
+  if (isBothTerm(t)) return '';   // الترمين = السنة بس (زي كتاب الوزارة)
   if (t === 'الأول') return 'ف ١';
   if (t === 'الثاني') return 'ف ٢';
-  return 'ف ١ و ٢'; // من غير ترم = بيظهر للطالب في الترمين
+  return '';                      // من غير ترم = نفس الترمين
 }
 function rowLineParts(it) {
   const d = it.data || {};
   const p = [];
-  p.push(d.track ? String(d.track) : termShort(it.term));
+  const head = d.track ? String(d.track) : termShort(it.term);
+  if (head) p.push(head);
   p.push(it.academic_year ? String(it.academic_year) : 'بدون سنة');
   return p;
 }
 function pathLine(it) {
   const p = rowLineParts(it);
   return '<div class="path">' + p.map((x, i) => (i ? '<span class="sep">·</span>' : '')
-    + '<span class="' + (i === 1 && !it.academic_year ? 'no' : '') + '">' + esc(x) + '</span>').join('') + '</div>';
+    + '<span class="' + (i === p.length - 1 && !it.academic_year ? 'no' : '') + '">' + esc(x) + '</span>').join('') + '</div>';
 }
 function itemRow(it) {
   const d = document.createElement('div');
