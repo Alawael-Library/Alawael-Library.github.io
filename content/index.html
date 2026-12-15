@@ -94,6 +94,8 @@
   .tn:hover .acts{display:flex}
   .tn .acts button{width:22px;height:22px;padding:0;border:0;background:transparent;border-radius:6px;color:var(--ink-soft);font-size:13px;line-height:1}
   .tn .acts button:hover{background:#efe3cd;color:var(--brown)}
+  .tn-add{width:22px;height:22px;padding:0;border:1px solid var(--line);background:#fffdf7;border-radius:7px;color:var(--brown);font-size:15px;line-height:1;cursor:pointer;margin-inline-start:2px;flex:0 0 auto}
+  .tn-add:hover{background:var(--gold-soft);border-color:var(--gold)}
   .tn.lvl .lbl{font-weight:700}
   .tn.stg .lbl{font-weight:600}
   .kids{margin-inline-start:14px;border-inline-start:1px dashed #e3d7c3;padding-inline-start:2px}
@@ -113,7 +115,8 @@
   .crumb .chip{background:#f4ece0;border:1px solid var(--line);border-radius:999px;padding:2px 9px}
   .crumb .chip.now{background:var(--gold-soft);border-color:#eadcbe;color:var(--brown);font-weight:700}
   .toolbar{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
-  .dropzone{border:2px dashed #ddcdb0;border-radius:14px;padding:22px;text-align:center;color:var(--ink-soft);background:#fffdf7;transition:.15s;margin:12px 0}
+  .dropzone{border:2px dashed #ddcdb0;border-radius:14px;padding:22px;text-align:center;color:var(--ink-soft);background:#fffdf7;transition:.15s;margin:12px 0;cursor:pointer}
+  .dropzone:hover{border-color:var(--gold);background:#fdf6e6}
   .dropzone.hot{border-color:var(--gold);background:#fdf6e6;color:var(--brown)}
   .dropzone b{color:var(--brown)}
   .up{display:flex;align-items:center;gap:10px;padding:7px 10px;border:1px solid var(--line);border-radius:10px;margin-bottom:6px;background:#fffdf9;font-size:13px}
@@ -764,6 +767,14 @@ function renderNode(node, depth) {
   }
   const c = document.createElement('span'); const n = countOf(node);
   c.className = 'cnt' + (n ? '' : ' zero'); c.textContent = n; row.appendChild(c);
+  // «+» ظاهر دايمًا جنب كل نوع: بيفتح اختيار ملفات والنوع والترم متحددين من الخانة دي
+  if (node.type === 'section' || node.type === 'box') {
+    const add = document.createElement('button');
+    add.className = 'tn-add'; add.type = 'button'; add.textContent = '+';
+    add.title = 'إضافة ملف في «' + node.label + '»';
+    add.onclick = e => { e.stopPropagation(); selectNode(node); setTimeout(() => pickFiles(), 30); };
+    row.appendChild(add);
+  }
 
   if (node.edit || node.type === 'stage') {
     const acts = document.createElement('span'); acts.className = 'acts';
@@ -923,11 +934,16 @@ function renderMain() {
     tools.appendChild(tp);
   }
 
-  dz.innerHTML = '<div class="dropzone" id="dz"><b>اسحب الملفات هنا</b> — أو اضغط لاختيار ملفات'
-    + '<div style="font-size:12.5px;margin-top:6px">الحد الأقصى للملف 50 ميجا · بيتحفظ في: ' + esc(s.path.join(' / '))
+  dz.innerHTML = '<div class="dropzone" id="dz" role="button" tabindex="0">'
+    + '<b>الملفات هتتحفظ في: ' + esc(s.path.join(' / ')) + '</b>'
+    + '<div style="margin-top:10px"><button class="btn btn-primary" id="dzPick" type="button">اختار ملفات من الجهاز</button></div>'
+    + '<div style="font-size:12.5px;margin-top:8px">أو اسحب الملفات وأفلتها هنا · الحد الأقصى للملف 50 ميجا'
     + (s.sc && s.sc.term ? ' · الترم: ' + esc(termLabel(state.upTerm || s.sc.term)) : '') + '</div></div>';
   const zone = $('#dz');
-  zone.onclick = () => pickFiles();
+  const openPicker = () => pickFiles();
+  zone.onclick = openPicker;
+  $('#dzPick').onclick = e => { e.stopPropagation(); openPicker(); };
+  zone.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openPicker(); } };
   zone.ondragover = e => { e.preventDefault(); zone.classList.add('hot'); };
   zone.ondragleave = () => zone.classList.remove('hot');
   zone.ondrop = e => { e.preventDefault(); zone.classList.remove('hot'); uploadFiles(Array.from(e.dataTransfer.files || [])); };
@@ -1017,10 +1033,25 @@ async function deleteItem(it) {
   state.items = state.items.filter(x => x.id !== it.id);
   toast(fileNote || 'اتحذف', fileNote ? 'err' : 'ok'); clearTreeCache(); renderMain(); renderTree();
 }
-function pickFiles() {
-  const inp = document.createElement('input');
-  inp.type = 'file'; inp.multiple = true;
-  inp.onchange = () => { uploadFiles(Array.from(inp.files || [])); };
+function filePicker() {
+  let inp = document.getElementById('filePick');
+  if (!inp) {
+    inp = document.createElement('input');
+    inp.type = 'file'; inp.id = 'filePick'; inp.multiple = true;
+    inp.style.position = 'fixed'; inp.style.left = '-9999px'; inp.style.top = '0';
+    inp.style.width = '1px'; inp.style.height = '1px'; inp.style.opacity = '0';
+    inp.setAttribute('aria-hidden', 'true');
+    document.body.appendChild(inp);
+  }
+  return inp;
+}
+function pickFiles(onPicked) {
+  const inp = filePicker();
+  inp.value = '';
+  inp.onchange = () => {
+    const files = Array.from(inp.files || []);
+    if (onPicked) onPicked(files); else uploadFiles(files);
+  };
   inp.click();
 }
 
