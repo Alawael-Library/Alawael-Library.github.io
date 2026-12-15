@@ -136,6 +136,9 @@
   .it .t .tt{font-weight:600;font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   .it .t .mm{font-size:12px;color:var(--ink-soft);display:flex;gap:10px;flex-wrap:wrap;margin-top:2px}
   .it .t .mm span{white-space:nowrap}
+  .it .t .path{font-size:12.5px;color:var(--brown);margin-top:3px;line-height:1.7;display:flex;gap:5px;flex-wrap:wrap;align-items:center}
+  .it .t .path .sep{color:var(--gold);font-size:10.5px}
+  .it .t .path .no{color:var(--red);font-weight:600}
   .it .ops{display:flex;gap:4px;flex-wrap:wrap}
   .tag{font-size:11.5px;padding:1px 7px;border-radius:999px;background:#f4ece0;color:var(--ink-soft);border:1px solid var(--line)}
   .tag.gold{background:var(--gold-soft);border-color:#eadcbe;color:var(--brown)}
@@ -604,7 +607,15 @@ function leafMatch(it, sc) {
   if (sc.section === 'gov') return k === 'gov';
   return false;
 }
-function nodeMatch(it, node) { return node.type === 'section' ? leafMatch(it, node.sc) : matchScope(it, node.sc); }
+/* العدد جنب كل عقدة لازم يقول اللي جواها فعلًا — مش عدد العناصر اللي في المادة كلها */
+function nodeMatch(it, node) {
+  const sc = node.sc || {};
+  if (node.type === 'section') return leafMatch(it, sc);
+  if (node.type === 'box') return leafMatch(it, Object.assign({}, sc, { section: 'units' }));
+  if (node.type === 'unit') return matchScope(it, sc) && !!lessonOf(it) && unitNameOf(it) === sc.unit;
+  if (node.type === 'lesson') return matchScope(it, sc) && lessonOf(it) === sc.lesson;
+  return matchScope(it, sc);
+}
 function countOf(node) { let n = 0; for (const it of state.items) if (nodeMatch(it, node)) n++; return n; }
 
 /* ================= بناء الشجرة (كل مستوى عند فتحه) ================= */
@@ -950,19 +961,67 @@ function renderMain() {
   items.innerHTML = '<div class="tnote" style="padding:0 2px 4px">' + list.length + ' ملف · الترتيب في التطبيق: الأحدث أولًا</div>';
   list.forEach(it => items.appendChild(itemRow(it)));
 }
+/* المسار الكامل لصف الملف — من القيم المحفوظة في الصف نفسه، مش من الشاشة */
+function levelShort(id) { const L = LEVELS0.find(x => x.id === id); return L ? L.short : (id || '—'); }
+function boxLabelOf(it) {
+  const d = it.data || {};
+  const b = String(d.box || it.box || '');
+  // خانة درس (شرح/قصة/فيديو…) بنسميها باسمها؛ وخانة مادة بنسميها باسم الخانة اللي في الشجرة (كتب/مذكرات…)
+  if (LESSON_BOXES.some(x => x.id === b)) return kindLabel(b);
+  const sec = SUBJECT_BOXES.find(x => x.kind && x.kind === String(it.kind || ''));
+  if (sec) return sec.name;
+  return kindLabel(b || it.kind || '');
+}
+function pathParts(it) {
+  const d = it.data || {};
+  const p = [];
+  p.push(it.academic_year ? ('سنة ' + String(it.academic_year)) : 'بدون سنة');
+  if (it.level) p.push(levelShort(it.level));
+  if (it.stage) p.push(it.stage);
+  if (d.track) p.push('شعبة ' + d.track); else p.push(termLabel(it.term));
+  if (it.subject) p.push(it.subject);
+  if (it.unit) p.push(it.unit);
+  if (it.lesson) p.push(it.lesson);
+  p.push(boxLabelOf(it));
+  return p;
+}
+/* سطر واحد تحت اسم الملف — قرار مستر أحمد (١٥/١٢):
+   فيه شعبة  → «أدبي · 2027»
+   من غير شعبة → «ف ١ · 2027» / «ف ٢ · 2027» / «ف ١ و ٢ · 2027»
+   مفيش خانة ولا صف ولا مرحلة ولا مادة. المسار الكامل في التلميح بس. */
+function termShort(v) {
+  const t = String(v == null ? '' : v).trim();
+  if (isBothTerm(t)) return 'ف ١ و ٢';
+  if (t === 'الأول') return 'ف ١';
+  if (t === 'الثاني') return 'ف ٢';
+  return 'ف ١ و ٢'; // من غير ترم = بيظهر للطالب في الترمين
+}
+function rowLineParts(it) {
+  const d = it.data || {};
+  const p = [];
+  p.push(d.track ? String(d.track) : termShort(it.term));
+  p.push(it.academic_year ? String(it.academic_year) : 'بدون سنة');
+  return p;
+}
+function pathLine(it) {
+  const p = rowLineParts(it);
+  return '<div class="path">' + p.map((x, i) => (i ? '<span class="sep">·</span>' : '')
+    + '<span class="' + (i === 1 && !it.academic_year ? 'no' : '') + '">' + esc(x) + '</span>').join('') + '</div>';
+}
 function itemRow(it) {
   const d = document.createElement('div');
   d.className = 'it' + (it.active === false ? ' off' : '');
+  d.dataset.id = it.id || '';
+  d.title = pathParts(it).join(' ‹ '); // المسار الكامل في التلميح
   const size = dOf(it).size;
   const kind = it.kind || '';
   const t = document.createElement('div'); t.className = 't';
   t.innerHTML = '<div class="tt" title="' + esc(it.title) + '">' + esc(it.title || '(بدون اسم)') + '</div>'
+    + pathLine(it)
     + '<div class="mm">'
-    + '<span class="tag gold">' + esc(kindLabel(kind)) + '</span>'
-    + '<span class="tag">' + esc(termLabel(it.term)) + '</span>'
     + (size ? '<span>' + esc(fmtSize(size)) + '</span>' : '')
     + '<span>أضيف: <span dir="ltr">' + esc(fmtDate(it.added)) + '</span></span>'
-    + (it.academic_year ? '<span class="tag">سنة ' + esc(it.academic_year) + '</span>' : '<span class="tag amber">بدون سنة</span>')
+    + (it.academic_year ? '' : '<span class="tag amber">بدون سنة</span>')
     + (it.active === false ? '<span class="tag red">مخفي</span>' : '<span class="tag green">ظاهر</span>')
     + '</div>';
   d.appendChild(t);
@@ -1162,12 +1221,16 @@ function buildRow(file, sc, url, id) {
     kind = ({ books: 'book', memo: 'memo', review: 'review', exam: 'exam', online: 'online', gov: 'gov' })[sc.section] || 'book';
   }
   const row = {
+    // ١٥/١٢ — قرار مستر أحمد: خانة الملف تتكتب وقت الرفع عشان الصفوف تبقى كاملة.
+    // جدول content_items مافيهوش عمود box خالص (اتأكدت من السيرفر: 42703)، فالخانة بتتخزن في data.box —
+    // وده المكان اللي التطبيق بيقرا منه أصلًا. خانات المادة: data.box = kind. الدروس: data.box = الخانة نفسها.
     id: id, title: title, level: sc.level || '',
     stage: sc.level === 'university' ? (sc.faculty || '') : (sc.stage || ''),
     subject: sc.subject || '', kind: kind, term: pickTerm(sc),
     file: url, active: true, added: todayStr(), position: 0, data: data
   };
   if (sc.section === 'units') row.unit = sc.unit || '';
+  else data.box = kind;
   if (state.year) row.academic_year = state.year;
   if (sc.year) row.year = String(sc.year);
   if (sc.track) row.data.track = sc.track;
@@ -1191,9 +1254,15 @@ function uploadOne(file, sc) {
       if (xhr.status < 200 || xhr.status >= 300) { ui.fail('فشل الرفع (' + xhr.status + ') ' + String(xhr.responseText || '').slice(0, 120)); return resolve(false); }
       const url = SUPABASE_URL + '/storage/v1/object/public/' + BUCKET + '/' + key;
       const row = buildRow(file, sc, url, id);
-      const r = await sb.from('content_items').insert(row);
+      const r = await sb.from('content_items').insert(row).select();
       if (r.error) { ui.fail('الملف اترفع بس السطر ما اتكتبش: ' + r.error.message); return resolve(false); }
-      ui.ok(); state.items.unshift(row); resolve(true);
+      // الصف اللي بيتعرض هو اللي السيرفر حفظه فعلًا — لو الإدراج ما رجّعش الصف، بنقراه
+      let saved = (r.data && r.data[0]) ? r.data[0] : null;
+      if (!saved) {
+        const q = await sb.from('content_items').select('*').eq('id', id).limit(1);
+        saved = (q.data && q.data[0]) ? q.data[0] : row;
+      }
+      ui.ok(); state.items.unshift(saved); resolve(true);
     };
     xhr.onerror = () => { ui.fail('مشكلة شبكة أثناء الرفع'); resolve(false); };
     xhr.send(file);
