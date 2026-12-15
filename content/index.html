@@ -343,7 +343,9 @@ function promptDialog(opts) {
 /* ===== إشعار للجميع (بداية) =====
    نفس شكل AdminApi.notifyAll في التطبيق: صف واحد في notifications،
    type=announcement، من غير student_id ومن غير level/stage (يعني لكل الطلبة).
+   العنوان والنص والصورة كلهم اختياريين — واحدة منهم على الأقل.
    مفيش أي push ولا إيميل من هنا. */
+const NOTIFY_MAX_IMG = 5 * 1024 * 1024;
 function notifyRow(title, body) {
   return {
     type: 'announcement',
@@ -354,63 +356,135 @@ function notifyRow(title, body) {
     student_id: null
   };
 }
-function notifyProblem(row) {
-  if (!row.title) return 'اكتب عنوان الإشعار';
-  if (row.title.length > 120) return 'العنوان أطول من 120 حرف';
-  if (!row.body) return 'اكتب نص الإشعار';
-  if (row.body.length > 1000) return 'النص أطول من 1000 حرف';
+function notifyImageProblem(image) {
+  if (!image) return '';
+  if (!/^image\//.test(String(image.type || ''))) return 'الملف اللي اخترته مش صورة';
+  if (image.size > NOTIFY_MAX_IMG) return 'الصورة أكبر من 5 ميجا — اختار صورة أصغر';
   return '';
+}
+function notifyProblem(row, image) {
+  if (!row.title && !row.body && !image) return 'لازم واحدة على الأقل: عنوان أو نص أو صورة';
+  if (row.title.length > 120) return 'العنوان أطول من 120 حرف';
+  if (row.body.length > 1000) return 'النص أطول من 1000 حرف';
+  return notifyImageProblem(image);
 }
 function notifyDialog() {
   return new Promise(resolve => {
     const host = $('#modalHost');
     host.innerHTML = '<div class="modal"><div class="modal-card">'
       + '<h3>إشعار للجميع</h3>'
-      + '<p>صف واحد في «الإشعارات» في التطبيق، بيظهر لكل الطلبة في الجرس.</p>'
-      + '<div class="field"><label for="ntTitle">العنوان</label>'
+      + '<p>عنوان أو نص أو صورة — واحدة منهم على الأقل. الصف بيتكتب في «الإشعارات» وبيظهر لكل الطلبة في الجرس.</p>'
+      + '<div class="field"><label for="ntTitle">العنوان <span class="hint">(اختياري)</span></label>'
       + '<input id="ntTitle" maxlength="120" placeholder="مثال: محتوى الترم التاني نزل"></div>'
-      + '<div class="field"><label for="ntBody">النص</label>'
+      + '<div class="field"><label for="ntBody">النص <span class="hint">(اختياري)</span></label>'
       + '<textarea id="ntBody" maxlength="1000" placeholder="الرسالة اللي هيشوفها الطالب"></textarea>'
       + '<div class="hint">الحد الأقصى 1000 حرف</div></div>'
+      + '<div class="field"><label>صورة <span class="hint">(اختياري)</span></label>'
+      + '<input type="file" id="ntFile" accept="image/*" style="display:none">'
+      + '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><button class="btn btn-sm" id="ntPick">اختار صورة</button>'
+      + '<button class="btn btn-sm btn-ghost" id="ntClear" hidden>شيل الصورة</button>'
+      + '<span class="hint" id="ntFileInfo"></span></div>'
+      + '<div id="ntImgBox" hidden style="margin-top:8px"><img id="ntImgPrev" alt="صورة الإشعار" style="width:100%;max-height:180px;object-fit:cover;border-radius:12px;border:1px solid var(--line)"></div></div>'
       + '<div class="notif-preview" id="ntPrev" hidden></div>'
       + '<div class="notif-err" id="ntErr"></div>'
       + '<div class="modal-acts"><button class="btn btn-primary" id="ntGo">مراجعة الإرسال</button>'
       + '<button class="btn" id="ntNo">إلغاء</button></div></div></div>';
     const done = v => { host.innerHTML = ''; resolve(v); };
     const t = $('#ntTitle'), b = $('#ntBody'), prev = $('#ntPrev'), err = $('#ntErr');
+    const fileEl = $('#ntFile'), imgBox = $('#ntImgBox'), imgPrev = $('#ntImgPrev'), info = $('#ntFileInfo'), clearBtn = $('#ntClear');
+    let picked = null;
     const sync = () => {
       const row = notifyRow(t.value, b.value);
       if (row.title || row.body) {
         prev.hidden = false;
-        prev.innerHTML = '<b>' + esc(row.title || 'بدون عنوان') + '</b><span>' + esc(row.body) + '</span>';
+        prev.innerHTML = (row.title ? '<b>' + esc(row.title) + '</b>' : '') + (row.body ? '<span>' + esc(row.body) + '</span>' : '');
       } else { prev.hidden = true; prev.innerHTML = ''; }
       err.textContent = '';
     };
     t.oninput = sync; b.oninput = sync;
+    $('#ntPick').onclick = () => fileEl.click();
+    fileEl.onchange = () => {
+      const f = (fileEl.files && fileEl.files[0]) || null;
+      if (!f) return;
+      const bad = notifyImageProblem(f);
+      if (bad) { err.textContent = bad; fileEl.value = ''; return; }
+      picked = f;
+      info.textContent = f.name + ' · ' + Math.round(f.size / 1024) + ' كيلو';
+      clearBtn.hidden = false;
+      imgBox.hidden = false;
+      try { imgPrev.src = URL.createObjectURL(f); } catch (e) { imgPrev.removeAttribute('src'); }
+      sync();
+    };
+    clearBtn.onclick = () => {
+      picked = null; fileEl.value = ''; info.textContent = ''; clearBtn.hidden = true; imgBox.hidden = true; imgPrev.removeAttribute('src'); sync();
+    };
     $('#ntGo').onclick = () => {
       const row = notifyRow(t.value, b.value);
-      const bad = notifyProblem(row);
+      const bad = notifyProblem(row, picked);
       if (bad) { err.textContent = bad; return; }
-      done(row);
+      done({ row: row, image: picked });
     };
     $('#ntNo').onclick = () => done(null);
     $('.modal', host).onclick = e => { if (e.target.classList.contains('modal')) done(null); };
     t.focus();
   });
 }
+function uploadNoticeImage(file) {
+  return new Promise(resolve => {
+    const ext = (String(file.name || '').split('.').pop() || 'jpg').toLowerCase();
+    const key = 'notices/n' + Date.now() + '-' + Math.floor(100 + Math.random() * 900) + '.' + ext;
+    const token = state.session ? state.session.access_token : SUPABASE_KEY;
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', SUPABASE_URL + '/storage/v1/object/' + BUCKET + '/' + key);
+    xhr.setRequestHeader('apikey', SUPABASE_KEY);
+    xhr.setRequestHeader('Authorization', 'Bearer ' + token);
+    xhr.setRequestHeader('Content-Type', file.type || 'application/octet-stream');
+    xhr.onload = () => {
+      if (xhr.status < 200 || xhr.status >= 300) return resolve({ error: 'فشل رفع الصورة (' + xhr.status + ') ' + String(xhr.responseText || '').slice(0, 120) });
+      resolve({ url: SUPABASE_URL + '/storage/v1/object/public/' + BUCKET + '/' + key });
+    };
+    xhr.onerror = () => resolve({ error: 'مشكلة شبكة أثناء رفع الصورة' });
+    xhr.send(file);
+  });
+}
+function notifyImageColumnMissing(err) {
+  const m = String((err && err.message) || '');
+  const c = String((err && err.code) || '');
+  return c === '42703' || c === 'PGRST204' || /column .*image.* does not exist/i.test(m) || /Could not find the 'image' column/i.test(m);
+}
 async function sendNotifyAll() {
   if (!state.me || state.isStaff !== true) return toast('الإشعار للأدمن بس', 'err');
-  const row = await notifyDialog();
-  if (!row) return;
+  const picked = await notifyDialog();
+  if (!picked) return;
+  const row = picked.row;
+  let imageUrl = '';
+  if (picked.image) {
+    toast('بيرفع الصورة…', '');
+    const up = await uploadNoticeImage(picked.image);
+    if (up.error) return toast(up.error, 'err');
+    imageUrl = up.url;
+  }
   const ok = await confirmDialog({
     title: 'تأكيد إرسال الإشعار',
-    body: 'هيتكتب إشعار واحد لكل الطلبة، ومفيش زرار يمسحه من هنا.\nالعنوان: «' + row.title + '»\nالنص: ' + row.body + '\nهيظهر في الجرس في التطبيق على كل الأجهزة. مش هيتبعت إيميل ولا واتساب.',
+    body: 'هيتكتب إشعار واحد لكل الطلبة، ومفيش زرار يمسحه من هنا.'
+      + (row.title ? '\nالعنوان: «' + row.title + '»' : '')
+      + (row.body ? '\nالنص: ' + row.body : '')
+      + (imageUrl ? '\nومعاه صورة.' : '')
+      + '\nهيظهر في الجرس في التطبيق على كل الأجهزة. مش هيتبعت إيميل ولا واتساب.',
+    extra: imageUrl ? '<img src="' + esc(imageUrl) + '" alt="صورة الإشعار" style="width:100%;max-height:220px;object-fit:cover;border-radius:12px;border:1px solid var(--line);margin-bottom:6px">' : '',
     ok: 'ابعت للكل'
   });
   if (!ok) return;
-  const r = await sb.from('notifications').insert(row).select('id');
+  let r = imageUrl ? await sb.from('notifications').insert(Object.assign({}, row, { image: imageUrl })).select('id')
+                   : await sb.from('notifications').insert(row).select('id');
+  let imageDropped = false;
+  if (r.error && imageUrl && notifyImageColumnMissing(r.error)) {
+    r = await sb.from('notifications').insert(row).select('id');
+    imageDropped = true;
+  }
   if (r.error) return toast('مش قادر أبعت الإشعار: ' + r.error.message, 'err');
   const id = (r.data && r.data[0] && r.data[0].id) || '';
+  if (imageDropped) return toast('الإشعار اتبعت لكل الطلبة، بس الصورة ما اتربطتش — السيرفر لسه مفيهوش مكان للصورة', '');
   toast('اتكتب الإشعار لكل الطلبة' + (id ? ' · ' + String(id).slice(0, 8) : ''), 'ok');
 }
 /* ===== إشعار للجميع (نهاية) ===== */
