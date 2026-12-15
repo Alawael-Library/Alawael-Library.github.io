@@ -161,6 +161,27 @@
   .toast{position:fixed;bottom:18px;inset-inline-start:18px;z-index:80;display:flex;flex-direction:column;gap:8px}
   .toast .t{background:var(--brown);color:#fff;padding:10px 14px;border-radius:11px;font-size:13px;box-shadow:var(--shadow);max-width:420px}
   .toast .t.err{background:var(--red)} .toast .t.ok{background:var(--green)}
+
+  /* ---------- حالات الظهور: ظاهر / باهت / مخفي ----------
+     في الشجرة: بيبان زرار واحد بس (حالة العقدة الحالية)، وباقي التلاتة بيظهروا بالضغط عليه أو بالوقوف على السطر.
+     في القايمة: التلاتة ظاهرين على طول. */
+  .vst{display:inline-flex;align-items:center;gap:2px;flex:0 0 auto;margin-inline-start:3px;padding:1px;border-radius:8px;cursor:pointer}
+  .vst button{width:19px;height:19px;padding:0;border:1px solid var(--line);background:#fffdf7;border-radius:6px;
+    font-size:11px;line-height:1;color:#a99a86;cursor:pointer;display:none;align-items:center;justify-content:center}
+  .vst button.on{display:flex}
+  .vst.open button,.tn:hover .vst button,.vst.wide button{display:flex}
+  .vst.wide button{width:22px;height:22px;font-size:12px}
+  .vst button:hover{background:#f2e7d3;color:var(--brown)}
+  .vst button.on.v0{background:var(--green-soft);border-color:#c7e5d4;color:var(--green);font-weight:700}
+  .vst button.on.v1{background:var(--amber-soft);border-color:#ecd9a8;color:var(--amber);font-weight:700}
+  .vst button.on.v2{background:var(--red-soft);border-color:#f0cfc9;color:var(--red);font-weight:700}
+  .vst.inh{outline:1px dashed #d9c8a6;outline-offset:1px}
+  .tn.st1 .lbl{opacity:.8}
+  .tn.st2{background:#f7f2e9}
+  .tn.st2 .lbl{opacity:.6}
+  .it.dim{opacity:.8;background:#fdf8ee}
+  .vis-hint{font-size:11px;color:var(--ink-soft);white-space:nowrap;margin-inline-end:2px}
+  .it .ops{align-items:center}
 </style>
 </head>
 <body>
@@ -199,6 +220,7 @@
       <div class="pane-head">
         <h2>الشجرة</h2>
         <div class="grow"></div>
+        <span class="vis-hint" title="حالة كل عقدة: ✓ ظاهر · 👁 باهت (باين ومش بيتفتح) · ✗ مخفي">✓ ظاهر · 👁 باهت · ✗ مخفي</span>
         <button class="btn btn-ghost btn-sm" id="expandAll" title="فتح الكل">فتح الكل</button>
         <button class="btn btn-ghost btn-sm" id="collapseAll" title="قفل الكل">قفل الكل</button>
       </div>
@@ -502,7 +524,8 @@ async function sendNotifyAll() {
 /* ---------- حالة ---------- */
 const state = {
   me: null, isStaff: null, items: [], tree: null, year: '',
-  sel: null, open: new Set(), q: '', loading: false, uploads: [], upTerm: ''
+  sel: null, open: new Set(), q: '', loading: false, uploads: [], upTerm: '',
+  vis: {}, visVer: 0, visReady: null   // حالات الظهور: id → {s, k}
 };
 
 /* ---------- مصادر الشجرة ---------- */
@@ -745,6 +768,242 @@ function rootNodes() {
   return out;
 }
 
+/* ================= حالات الظهور: ظاهر / باهت / مخفي =================
+   المصدر الوحيد للحقيقة: app_config → key = 'ui_home' → value.visibility
+   الشكل: { v: رقم إصدار, nodes: [ { k, id, s } ] }
+   s: 0 ظاهر · 1 باهت (باين للطالب ومش بيتفتح) · 2 مخفي
+   id: مسار بالسلايش — level/stage/term/subject/unit/box/lesson — والملف = content_items.id
+   العقدة الغايبة من nodes = ظاهر. الوراثة بادئة: عقدة حالتها 1 أو 2 بتحجب كل اللي مساره يبدأ منها.
+   الحالات عرض بس: مفيش أي حجب على مستوى الكتابة، والأدمن بيضيف جوه المخفي عادي. */
+const VIS_KEY = 'ui_home';
+const VIS_LABEL = { 0: 'ظاهر', 1: 'باهت', 2: 'مخفي' };
+const VIS_TITLE = {
+  0: 'ظاهر للطالب',
+  1: 'باهت: الطالب شايفه في مكانه ومش قادر يفتحه',
+  2: 'مخفي: مش بيظهر للطالب خالص'
+};
+
+function visTermSeg(t) {
+  const v = String(t == null ? '' : t).trim();
+  if (!v) return '';
+  if (isBothTerm(v)) return 'both';
+  if (v === 'الأول' || v === 'الترم الأول' || v === '1') return '1';
+  if (v === 'الثاني' || v === 'الترم التاني' || v === 'الترم الثاني' || v === '2') return '2';
+  return v;
+}
+/* أجزاء المسار اللي بتسبق الوحدة/الخانة/الدرس */
+function visBase(sc) {
+  const p = [];
+  if (!sc) return p;
+  if (sc.level) p.push(String(sc.level));
+  if (sc.level === 'university') {
+    if (sc.faculty) p.push(String(sc.faculty));
+    if (sc.year) p.push(String(sc.year));
+  } else if (sc.stage) p.push(String(sc.stage));
+  const t = visTermSeg(sc.term);
+  if (t) p.push(t);
+  if (sc.subject) p.push(String(sc.subject));
+  return p.filter(x => String(x).trim() !== '');
+}
+function visJoin(a) { return a.map(x => String(x)).filter(x => String(x).trim() !== '').join('/'); }
+
+/* مفتاح خانة المادة بالإنجليزي — التطبيق بيطابق على kind بالحرف */
+const SECTION_KIND = { books: 'book', memo: 'memo', review: 'review', exam: 'exam', online: 'online', gov: 'gov' };
+function kindOfSection(sec) { return SECTION_KIND[String(sec || '')] || ''; }
+
+/* كل عقدة في الشجرة → عنوان أو أكتر في ماب الحالات */
+function visTargets(node) {
+  if (!node || !node.sc) return [];
+  const sc = node.sc, base = visBase(sc);
+  if (node.type === 'level') return [{ k: 'level', id: visJoin(base) }];
+  if (node.type === 'stage') return [{ k: 'stage', id: visJoin(base) }];
+  if (node.type === 'term') return [{ k: 'term', id: visJoin(base) }];
+  if (node.type === 'subject') return [{ k: 'subject', id: visJoin(base) }];
+  if (node.type === 'unit') return [{ k: 'unit', id: visJoin(base.concat([sc.unit])) }];
+  // الدرس: ملفاته متوزعة على خاناته، فحالته بتتكتب على كل خانة عشان تمسك الدرس كله
+  if (node.type === 'lesson') {
+    return LESSON_BOXES.map(b => ({ k: 'lesson', id: visJoin(base.concat([sc.unit, b.id, sc.lesson])) }));
+  }
+  // خانة جوه درس (شرح / تدريبات / فيديو …): عنوانها وحدة/الخانة/الدرس
+  if (node.type === 'box' || node.type === 'section') {
+    if (sc.unit && sc.box && sc.lesson) return [{ k: 'box', id: visJoin(base.concat([sc.unit, sc.box, sc.lesson])) }];
+    // خانة مادة (كتب / مذكرات / مراجعات / امتحانات / أونلاين / حكومي): …/subject/<kind>
+    const kd = kindOfSection(sc.section);
+    if (kd && !/\|leaf$/.test(String(node.key || ''))) return [{ k: 'box', id: visJoin(base.concat([kd])) }];
+    return [];
+  }
+  return [];
+}
+/* مسار الملف من القيم المحفوظة في الصف نفسه (مش من الشاشة) */
+function itemPath(it) {
+  if (!it) return '';
+  const p = [];
+  if (it.level) p.push(String(it.level));
+  if (it.stage) p.push(String(it.stage));
+  if (it.level === 'university' && it.year) p.push(String(it.year));
+  const t = visTermSeg(it.term);
+  if (t) p.push(t);
+  if (it.subject) p.push(String(it.subject));
+  const d = dOf(it);
+  const unit = String(it.unit || '').trim();
+  if (!unit) {
+    const kd = String(d.box || it.box || '').trim();
+    if (kd) p.push(kd);
+    return visJoin(p);
+  }
+  p.push(unit);
+  const box = String(d.box || it.box || '').trim();
+  if (box) p.push(box);
+  const les = String(d.lesson || it.lesson || d.lessonName || it.lessonName || '').trim();
+  if (les) p.push(les);
+  return visJoin(p);
+}
+
+/* مسار العقدة من sc لما العقدة نفسها مالها عنوان (خانات المادة، عقدة «الملفات») */
+function visPathOfSc(sc) {
+  const p = visBase(sc);
+  if (sc && sc.unit) {
+    p.push(sc.unit);
+    if (sc.box) p.push(sc.box);
+    if (sc.lesson) p.push(sc.lesson);
+  } else {
+    const kd = kindOfSection(sc && sc.section);
+    if (kd) p.push(kd);
+  }
+  return visJoin(p);
+}
+function visOwn(ids) {
+  let worst = 0;
+  (ids || []).forEach(t => { const e = state.vis[t.id]; if (e && Number(e.s) > worst) worst = Number(e.s); });
+  return worst;
+}
+function visEffective(id) {
+  let worst = 0, by = '';
+  if (!id) return { s: 0, by: '' };
+  for (const k in state.vis) {
+    const e = state.vis[k];
+    if (!e) continue;
+    if (k === id || id.indexOf(k + '/') === 0) {
+      if (Number(e.s) > worst) { worst = Number(e.s); by = k; }
+    }
+  }
+  return { s: worst, by: by };
+}
+
+async function loadVis() {
+  state.vis = {}; state.visVer = 0; state.visReady = false;
+  const r = await sb.from('app_config').select('value').eq('key', VIS_KEY).limit(1);
+  if (r.error) { state.visReady = null; return; }
+  state.visMissing = !(r.data && r.data.length);
+  const val = (r.data && r.data[0] && r.data[0].value) || {};
+  const vis = val.visibility || {};
+  const arr = Array.isArray(vis.nodes) ? vis.nodes : [];
+  arr.forEach(n => {
+    const id = String((n && n.id) || '').trim();
+    const sv = Number(n && n.s);
+    if (!id || (sv !== 1 && sv !== 2)) return;
+    state.vis[id] = { s: sv, k: String((n && n.k) || '') };
+  });
+  state.visVer = Number(vis.v) || 0;
+  state.visReady = true;
+}
+/* قراءة الصف، تعديل visibility بس، كتابة رجوع — ممنوع نمسح أي مفتاح تاني في ui_home */
+async function persistVis() {
+  const nodes = Object.keys(state.vis)
+    .map(id => ({ k: state.vis[id].k || 'node', id: id, s: Number(state.vis[id].s) }))
+    .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  const cur = await sb.from('app_config').select('value').eq('key', VIS_KEY).limit(1);
+  if (cur.error) throw new Error(cur.error.message);
+  const val = Object.assign({}, (cur.data && cur.data[0] && cur.data[0].value) || {});
+  const prev = Number((val.visibility || {}).v) || 0;
+  val.visibility = { v: Math.max(prev, Number(state.visVer) || 0) + 1, nodes: nodes };
+  const r = await sb.from('app_config').upsert({ key: VIS_KEY, value: val }, { onConflict: 'key' });
+  if (r.error) throw new Error(r.error.message);
+  state.visVer = val.visibility.v;
+}
+
+async function setVisTargets(ids, sv, label) {
+  if (!ids || !ids.length) return false;
+  const snap = {};
+  ids.forEach(t => { snap[t.id] = state.vis[t.id] ? { s: state.vis[t.id].s, k: state.vis[t.id].k } : null; });
+  ids.forEach(t => {
+    if (sv === 0) delete state.vis[t.id];
+    else state.vis[t.id] = { s: sv, k: t.k };
+  });
+  try { await persistVis(); }
+  catch (e) {
+    ids.forEach(t => { const old = snap[t.id]; if (old) state.vis[t.id] = old; else delete state.vis[t.id]; });
+    toast('مش قادر يحفظ الحالة: ' + e.message, 'err');
+    renderTree(); if (state.sel) renderMain();
+    return false;
+  }
+  toast('«' + (label || '') + '»: ' + VIS_LABEL[sv], 'ok');
+  renderTree(); if (state.sel) renderMain();
+  return true;
+}
+
+/* التلات أزرار: ✓ ظاهر · 👁 باهت · ✗ مخفي */
+function visChip(ids, label, ownOverride, inhId, wide) {
+  const own = (ownOverride == null) ? visOwn(ids) : ownOverride;
+  const inh = visEffective(inhId != null ? inhId : (ids && ids.length ? ids[0].id : ''));
+  const wrap = document.createElement('span');
+  wrap.className = 'vst' + (wide ? ' wide' : '') + (own === 0 && inh.s > 0 ? ' inh' : '');
+  wrap.title = 'الحالة: ' + VIS_LABEL[own] + (own === 0 && inh.s > 0 ? ' (محجوب من عقدة أعلى: ' + inh.by + ')' : '') + ' — دوس تغيّر';
+  wrap.onclick = e => { e.stopPropagation(); wrap.classList.toggle('open'); };
+  [0, 1, 2].forEach(sv => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'v' + sv + (own === sv ? ' on' : '');
+    b.textContent = sv === 0 ? '✓' : sv === 1 ? '👁' : '✗';
+    b.title = VIS_TITLE[sv];
+    b.onclick = e => { e.stopPropagation(); wrap.classList.remove('open'); setVisTargets(ids, sv, label); };
+    wrap.appendChild(b);
+  });
+  return wrap;
+}
+
+/* حالة الملف: من ماب الحالات، ولو مفيش مدخل بنقرا عمود active القديم */
+function itemVis(it) {
+  const e = state.vis[it.id];
+  if (e) return Number(e.s);
+  return it.active === false ? 2 : 0;
+}
+function itemVisChip(it) {
+  const own = itemVis(it);
+  const wrap = document.createElement('span');
+  wrap.className = 'vst wide';
+  wrap.title = 'حالة الملف: ' + VIS_LABEL[own];
+  [0, 1, 2].forEach(sv => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'v' + sv + (own === sv ? ' on' : '');
+    b.textContent = sv === 0 ? '✓' : sv === 1 ? '👁' : '✗';
+    b.title = VIS_TITLE[sv];
+    b.onclick = e => { e.stopPropagation(); setItemVis(it, sv); };
+    wrap.appendChild(b);
+  });
+  return wrap;
+}
+async function setItemVis(it, sv) {
+  const snap = state.vis[it.id] ? { s: state.vis[it.id].s, k: state.vis[it.id].k } : null;
+  const prevActive = it.active !== false;
+  if (sv === 0) delete state.vis[it.id]; else state.vis[it.id] = { s: sv, k: 'item' };
+  try { await persistVis(); }
+  catch (e) {
+    if (snap) state.vis[it.id] = snap; else delete state.vis[it.id];
+    return toast('مش قادر يحفظ الحالة: ' + e.message, 'err');
+  }
+  // نخلي عمود active متوافق مع المخفي، عشان أي نسخة تطبيق لسه بتقراه تفضل صح
+  const wantActive = (sv !== 2);
+  if (wantActive !== prevActive) {
+    const r = await sb.from('content_items').update({ active: wantActive }).eq('id', it.id);
+    if (r.error) toast('الحالة اتحفظت، بس عمود active ما اتحدّثش: ' + r.error.message, 'err');
+    else it.active = wantActive;
+  }
+  toast('«' + (it.title || 'الملف') + '»: ' + VIS_LABEL[sv], 'ok');
+  renderMain(); renderTree();
+}
+
 /* ================= رسم الشجرة ================= */
 function nodeVisible(node) {
   const q = state.q.trim();
@@ -763,7 +1022,11 @@ function renderTree() {
 function renderNode(node, depth) {
   const wrap = document.createElement('div');
   const row = document.createElement('div');
-  row.className = 'tn ' + (node.cls || '') + (isSelected(node) ? ' sel' : '');
+  const vids = visTargets(node);
+  const ownVis = visOwn(vids);
+  const effVis = vids.length ? Math.max(ownVis, visEffective(vids[0].id).s) : visEffective(visPathOfSc(node.sc)).s;
+  row.className = 'tn ' + (node.cls || '') + (isSelected(node) ? ' sel' : '')
+    + (effVis === 2 ? ' st2' : effVis === 1 ? ' st1' : '');
   row.dataset.key = node.key;
   row.draggable = false;
 
@@ -784,6 +1047,8 @@ function renderNode(node, depth) {
   }
   const c = document.createElement('span'); const n = countOf(node);
   c.className = 'cnt' + (n ? '' : ' zero'); c.textContent = n; row.appendChild(c);
+  // حالات الظهور على كل عقدة ليها عنوان في الماب (مرحلة/صف/ترم/مادة/وحدة/درس/خانة)
+  if (vids.length) row.appendChild(visChip(vids, node.label));
   // «+» ظاهر على كل مستوى، والنص بيقول اللي بيحصل فعلًا
   const plusSpec = plusFor(node);
   if (plusSpec) {
@@ -1041,7 +1306,9 @@ function pathLine(it) {
 }
 function itemRow(it) {
   const d = document.createElement('div');
-  d.className = 'it' + (it.active === false ? ' off' : '');
+  const iv = itemVis(it);
+  const inh = visEffective(itemPath(it));
+  d.className = 'it' + (iv === 2 ? ' off' : iv === 1 ? ' dim' : '');
   d.dataset.id = it.id || '';
   d.title = pathParts(it).join(' ‹ '); // المسار الكامل في التلميح
   const covUrl = String(dOf(it).cover || it.cover || '');
@@ -1059,7 +1326,8 @@ function itemRow(it) {
     + (size ? '<span>' + esc(fmtSize(size)) + '</span>' : '')
     + '<span>أضيف: <span dir="ltr">' + esc(fmtDate(it.added)) + '</span></span>'
     + (it.academic_year ? '' : '<span class="tag amber">بدون سنة</span>')
-    + (it.active === false ? '<span class="tag red">مخفي</span>' : '<span class="tag green">ظاهر</span>')
+    + (iv === 2 ? '<span class="tag red">مخفي</span>' : iv === 1 ? '<span class="tag amber">باهت</span>' : '<span class="tag green">ظاهر</span>')
+    + (iv === 0 && inh.s > 0 ? '<span class="tag amber" title="محجوب من عقدة أعلى: ' + esc(inh.by) + '">محجوب بالأب</span>' : '')
     + '</div>';
   d.appendChild(t);
 
@@ -1077,9 +1345,11 @@ function itemRow(it) {
   const trm = document.createElement('button'); trm.className = 'btn btn-sm'; trm.textContent = 'الترم';
   trm.title = 'الترم اللي الملف هيظهر فيه للطالب';
   trm.onclick = () => setItemTerm(it); ops.appendChild(trm);
-  const tog = document.createElement('button'); tog.className = 'btn btn-sm'; tog.textContent = it.active === false ? 'إظهار' : 'إخفاء';
-  tog.title = it.active === false ? 'يرجع يظهر في التطبيق' : 'يتشال من التطبيق من غير حذف';
-  tog.onclick = () => setActive(it, it.active === false); ops.appendChild(tog);
+  const vlab = document.createElement('span');
+  vlab.className = 'vis-hint'; vlab.textContent = 'الحالة:';
+  vlab.title = '✓ ظاهر · 👁 باهت (باين ومش بيتفتح) · ✗ مخفي';
+  ops.appendChild(vlab);
+  ops.appendChild(itemVisChip(it));
   const del = document.createElement('button'); del.className = 'btn btn-sm btn-danger'; del.textContent = 'حذف';
   del.onclick = () => deleteItem(it); ops.appendChild(del);
   d.appendChild(ops);
@@ -1800,12 +2070,14 @@ async function reload(showToast) {
   banner('');
   try {
     await loadTree();
+    await loadVis();
     const r = await sb.from('content_items').select('*').order('added', { ascending: false }).limit(5000);
     if (r.error) throw new Error(r.error.message);
     state.items = r.data || [];
     await loadYear();
     clearTreeCache();
     renderTree(); renderMain();
+    if (state.visMissing) banner('لسه مفيش حالات محفوظة على السيرفر — أول ما تغيّر حالة أي عنصر هتبدأ تتحفظ.', 'info');
     if (showToast) toast('اتحدّث', 'ok');
   } catch (e) {
     banner('مش قادر يقرأ البيانات: ' + e.message, 'err');
