@@ -614,9 +614,10 @@ function serverSubjectList(levelId, stage, track) {
 function subjectsForNode(sc) {
   // الجامعي: مفيش مفتاح مواد في الشجرة — التطبيق بياخد مواد الكلية من محتواه ومن كروت الشاشة
   const base = sc.level === 'university' ? [] : (serverSubjectList(sc.level, sc.stage, sc.track) || fixedSubjects(sc.level, sc.stage, sc.track));
+  // المواد ملك للصف/الشعبة مش للترم: عشان فرع «الترمين» يعرض نفس مواد الترم الأول والتاني
   const fromItems = [];
   for (const it of state.items) {
-    if (!matchScope(it, { level: sc.level, stage: sc.stage, faculty: sc.faculty, year: sc.year, term: sc.term, track: sc.track })) continue;
+    if (!matchScope(it, { level: sc.level, stage: sc.stage, faculty: sc.faculty, year: sc.year, track: sc.track })) continue;
     const s = String(it.subject || '').trim();
     if (s && fromItems.indexOf(s) < 0) fromItems.push(s);
   }
