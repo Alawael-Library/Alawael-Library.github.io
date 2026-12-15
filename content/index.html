@@ -774,7 +774,9 @@ function renderNode(node, depth) {
   if (node.type === 'subject' || node.type === 'section' || node.type === 'box' || node.type === 'unit' || node.type === 'lesson') {
     const add = document.createElement('button');
     add.className = 'tn-add'; add.type = 'button'; add.textContent = '+';
-    add.title = 'إضافة ملف في «' + node.label + '»';
+    add.title = (node.type === 'section') ? 'إضافة ملف'
+      : (node.type === 'unit') ? 'إضافة خانة في درس'
+      : 'إضافة خانة';
     add.onclick = e => { e.stopPropagation(); addFlow(node); };
     row.appendChild(add);
   }
@@ -804,9 +806,6 @@ function renderNode(node, depth) {
     }
     if (node.edit && (node.edit.type === 'level' || node.edit.type === 'stage')) {
       mkBtn('＋', 'إضافة صف', () => addStage(node.edit.levelId));
-    }
-    if (node.edit && node.edit.type === 'subject') {
-      mkBtn('＋', 'إضافة مادة', () => addSubject(node.sc));
     }
     if (node.edit) {
       mkBtn('✎', 'إعادة تسمية', () => renameNode(node));
