@@ -247,6 +247,7 @@
     <span class="pill" id="staffPill">…</span>
     <span class="whoami" id="whoami"></span>
     <button class="btn btn-sm" id="settingsBtn" title="النصوص والأسماء والشريط السفلي واللوجو وأسعار الطباعة">النصوص والشريط</button>
+      <button class="btn btn-sm" id="storeBtn" title="منتجات المتجر: السعر قبل الخصم والعروض وإشعار العرض">المتجر</button>
     <button class="btn btn-sm" id="notifyBtn" title="إشعار لكل الطلبة في التطبيق">إشعار للجميع</button>
     <button class="btn btn-sm" id="refreshBtn" title="تحديث البيانات من السيرفر">تحديث</button>
     <button class="btn btn-sm" id="logoutBtn">خروج</button>
@@ -336,6 +337,43 @@ const TRACK_SUBJECTS = {
   'علمي رياضة': ['اللغة العربية', 'اللغة الأجنبية الأولى', 'رياضيات بحتة', 'رياضيات تطبيقية', 'الكيمياء', 'الفيزياء']
 };
 const SHARED_SUBJECTS = ['اللغة الأجنبية الثانية', 'التربية الدينية', 'التربية الوطنية'];
+
+/* ================= خانتين «مشترك» في تالتة ثانوي =================
+   الشكل: app_config.tree.shared = [{id, label, level, stage, tracks[], subjects[]}]
+   الأصل: صف في content_items فيه data.shared ومن غير data.track — بيظهر في كل شعب المجموعة.
+   أول تعديل/مسح من جوه شعبة = فرع (copy-on-write): صف جديد فيه data.shared_of = id الأصل وdata.track = الشعبة.
+   المسح من شعبة = فرع بـactive:false. رجّع الأصل = حذف صف الفرع.
+   الظهور واحد للمشترك (مسار الظهور مش فيه شعبة) — بقرار مستر أحمد. */
+const SHARED_GROUPS0 = [
+  { id: 'third-all3', label: 'مشترك — التلات شعب', level: 'secondary', stage: 'الثالث',
+    tracks: ['أدبي', 'علمي علوم', 'علمي رياضة'],
+    subjects: ['اللغة العربية', 'اللغة الأجنبية الأولى', 'اللغة الأجنبية الثانية', 'التربية الدينية'] },
+  { id: 'third-scimath', label: 'مشترك — علوم ورياضة', level: 'secondary', stage: 'الثالث',
+    tracks: ['علمي علوم', 'علمي رياضة'],
+    subjects: ['الكيمياء', 'الفيزياء'] }
+];
+function sharedGroups() {
+  const g = (state.tree && Array.isArray(state.tree.shared)) ? state.tree.shared : null;
+  return (g && g.length) ? g : SHARED_GROUPS0;
+}
+function sharedGroupOf(id) {
+  const v = String(id == null ? '' : id);
+  return sharedGroups().filter(g => String(g.id) === v)[0] || null;
+}
+function sharedIdOf(it) { return String(dOf(it).shared || ''); }
+function sharedOfOf(it) { return String(dOf(it).shared_of || ''); }
+function isSharedBase(it) { return !!sharedIdOf(it) && !sharedOfOf(it); }
+function forkOf(baseId, track) {
+  const b = String(baseId), t = String(track);
+  return state.items.filter(x => sharedOfOf(x) === b && String(dOf(x).track || '') === t)[0] || null;
+}
+function forksOf(baseId) {
+  const b = String(baseId);
+  return state.items.filter(x => sharedOfOf(x) === b);
+}
+function inTrackView() {
+  return !!(state.sel && state.sel.sc && state.sel.sc.track && !state.sel.sc.shared);
+}
 
 const SUBJECT_BOXES = [
   { id: 'units', name: 'الوحدات والدروس', icon: '📚' },
@@ -673,7 +711,20 @@ function matchScope(it, sc) {
     if (sc.faculty && (it.stage || '') !== sc.faculty) return false;
     if (sc.year && (it.year || '') && String(it.year) !== String(sc.year)) return false;
   } else if (sc.stage && (it.stage || '') !== sc.stage) return false;
-  if (sc.track) { const t = trackOf(it); if (t && t !== sc.track) return false; }
+  if (sc.shared) {
+    // جوه «مشترك»: الأصل بس (الفروع بتظهر في الشعبة بتاعتها)
+    if (sharedIdOf(it) !== String(sc.shared) || sharedOfOf(it)) return false;
+  } else if (sc.track) {
+    const sh = sharedIdOf(it), shOf = sharedOfOf(it);
+    if (sh && !shOf) {
+      const g = sharedGroupOf(sh);
+      if (!g || (g.tracks || []).indexOf(sc.track) < 0) return false;
+      if (forkOf(it.id, sc.track)) return false;   // الشعبة دي عندها نسختها
+    } else {
+      const t = trackOf(it);
+      if (t && t !== sc.track) return false;
+    }
+  }
   if (sc.term === TERM_BOTH) { if (!isBothTerm(it.term)) return false; }
   else if (sc.term && !termMatches(it.term, sc.term)) return false;
   if (sc.subject && (it.subject || '') !== sc.subject) return false;
@@ -770,6 +821,10 @@ function childrenOf(node) {
       TRACKS.forEach(tr => {
         out.push(mkNode({ key: 'k|' + sc.stage + '|' + tr, type: 'track', label: 'شعبة ' + tr, icon: '🧭', cls: '', sc: { level: sc.level, stage: sc.stage, track: tr } }));
       });
+      // خانتين المشترك — بتظهر في وضع الأدمن بس، والطلبة بيشوفوا ملفاتها جوه مواد الشعب
+      out.push(mkNode({ key: 'h|' + sc.stage, type: 'sharedroot', label: 'مشترك', icon: '🔗', cls: 'stg',
+        note: 'وضع الأدمن بس',
+        sc: { level: sc.level, stage: sc.stage } }));
     } else {
       ['الأول', 'الثاني'].forEach(t => {
         out.push(mkNode({ key: 't|' + (sc.faculty || sc.stage) + '|' + (sc.year || '') + '|' + t, type: 'term', label: 'الترم ' + t, icon: '', cls: '', sc: Object.assign({}, sc, { term: t }) }));
@@ -779,6 +834,18 @@ function childrenOf(node) {
         note: 'أي ملف هنا بيظهر للطالب في الترم الأول والتاني مع بعض',
         sc: Object.assign({}, sc, { term: TERM_BOTH }) }));
     }
+  } else if (node.type === 'sharedroot') {
+    sharedGroups().forEach(g => {
+      out.push(mkNode({ key: 'g|' + g.id, type: 'shared', label: String(g.label || g.id), icon: '🔗', cls: 'stg',
+        note: 'بيظهر في ' + ((g.tracks || []).join('، ') || '—'),
+        sc: { level: g.level || sc.level, stage: g.stage || sc.stage, shared: g.id } }));
+    });
+  } else if (node.type === 'shared') {
+    const g = sharedGroupOf(sc.shared) || { subjects: [] };
+    (g.subjects || []).forEach(sb => {
+      out.push(mkNode({ key: 'js|' + sc.shared + '|' + sb, type: 'subject', label: String(sb), icon: '📘', cls: 'stg',
+        sc: Object.assign({}, sc, { subject: String(sb) }), edit: null }));
+    });
   } else if (node.type === 'track' || node.type === 'term') {
     subjectsForNode(sc).forEach(s => {
       const uniSub = sc.level === 'university';
@@ -788,7 +855,7 @@ function childrenOf(node) {
     });
   } else if (node.type === 'subject') {
     SUBJECT_BOXES.forEach(b => {
-      out.push(mkNode({ key: 'b|' + (sc.faculty || sc.stage) + '|' + (sc.year || '') + '|' + (sc.track || '') + '|' + (sc.term || '') + '|' + sc.subject + '|' + b.id, type: b.id === 'units' ? 'box' : 'section', label: b.name, icon: b.icon, cls: '', sc: Object.assign({}, sc, { section: b.id }) }));
+      out.push(mkNode({ key: 'b|' + (sc.shared ? 'sh' + sc.shared + '|' : '') + (sc.faculty || sc.stage) + '|' + (sc.year || '') + '|' + (sc.track || '') + '|' + (sc.term || '') + '|' + sc.subject + '|' + b.id, type: b.id === 'units' ? 'box' : 'section', label: b.name, icon: b.icon, cls: '', sc: Object.assign({}, sc, { section: b.id }) }));
     });
   } else if (node.type === 'box') {
     if (sc.section === 'units') {
@@ -1119,7 +1186,8 @@ function renderNode(node, depth) {
   const c = document.createElement('span'); const n = countOf(node);
   c.className = 'cnt' + (n ? '' : ' zero'); c.textContent = n; row.appendChild(c);
   // حالات الظهور على كل عقدة ليها عنوان في الماب (مرحلة/صف/ترم/مادة/وحدة/درس/خانة)
-  if (vids.length) row.appendChild(visChip(vids, node.label));
+  const noVis = !!(node.sc && node.sc.shared) || node.type === 'sharedroot' || node.type === 'shared';
+  if (vids.length && !noVis) row.appendChild(visChip(vids, node.label));
   // «+» ظاهر على كل مستوى، والنص بيقول اللي بيحصل فعلًا
   const plusSpec = plusFor(node);
   if (plusSpec) {
@@ -1323,6 +1391,7 @@ function pathParts(it) {
   p.push(it.academic_year ? ('سنة ' + String(it.academic_year)) : 'بدون سنة');
   if (it.level) p.push(levelShort(it.level));
   if (it.stage) p.push(it.stage);
+  if (d.shared && !d.shared_of) p.push('مشترك');
   if (d.track) p.push('شعبة ' + d.track); else p.push(termLabel(it.term));
   if (it.subject) p.push(it.subject);
   if (it.unit) p.push(it.unit);
@@ -1400,6 +1469,7 @@ function itemRow(it) {
     + (size ? '<span>' + esc(fmtSize(size)) + '</span>' : '')
     + '<span>أضيف: <span dir="ltr">' + esc(fmtDate(it.added)) + '</span></span>'
     + (it.academic_year ? '' : '<span class="tag amber">بدون سنة</span>')
+    + (sharedIdOf(it) ? (sharedOfOf(it) ? '<span class="tag">فرع ' + esc(String(dOf(it).track || '')) + '</span>' : '<span class="tag">مشترك</span>') : '')
     + (iv === 2 ? '<span class="tag red">مخفي</span>' : iv === 1 ? '<span class="tag amber">باهت</span>' : '<span class="tag green">ظاهر</span>')
     + (iv === 0 && inh.s > 0 ? '<span class="tag amber" title="محجوب من عقدة أعلى: ' + esc(inh.by) + '">محجوب بالأب</span>' : '')
     + '</div>';
@@ -1424,8 +1494,14 @@ function itemRow(it) {
   vlab.title = '✓ ظاهر · 👁 باهت (باين ومش بيتفتح) · ✗ مخفي';
   ops.appendChild(vlab);
   ops.appendChild(itemVisChip(it));
-  const del = document.createElement('button'); del.className = 'btn btn-sm btn-danger'; del.textContent = 'حذف';
+  const del = document.createElement('button'); del.className = 'btn btn-sm btn-danger';
+  del.textContent = (isSharedBase(it) && inTrackView()) ? ('شيل من ' + String(state.sel.sc.track)) : 'حذف';
   del.onclick = () => deleteItem(it); ops.appendChild(del);
+  if (sharedOfOf(it)) {
+    const rst = document.createElement('button'); rst.className = 'btn btn-sm btn-ghost'; rst.textContent = 'رجّع الأصل';
+    rst.title = 'يشيل نسخة الشعبة دي ويرجّع الملف المشترك زي ما هو';
+    rst.onclick = () => restoreSharedFork(it); ops.appendChild(rst);
+  }
   d.appendChild(ops);
   return d;
 }
@@ -1433,10 +1509,234 @@ function kindLabel(k) {
   return ({ book: 'كتاب', memo: 'مذكرة', review: 'مراجعة', exam: 'امتحان', online: 'أونلاين', gov: 'حكومي', lesson: 'درس', explain: 'شرح', video: 'فيديو', interactive: 'تفاعلي', story: 'قصة', slides: 'شرائح', product: 'منتج' })[k] || k || '—';
 }
 
+/* ================= المتجر =================
+   store_items: id, title, price, active, data (jsonb).
+   السعر قبل الخصم بيتخزن في data.was_price (مفيش عمود جديد)، والنسبة = round((was - price) / was * 100).
+   «العروض» = المنتجات اللي data.was_price أكبر من السعر. زر «إشعار بالعرض» بيظهر بس لو فيه خصم
+   وبينادي notify_store('offer', id). سويتشات الإشعارات على جدول devices: store_notify / offer_notify
+   (افتراضي false) و content_notify (افتراضي true). */
+function storeDataOf(it) { const d = it && it.data; return (d && typeof d === 'object' && !Array.isArray(d)) ? d : {}; }
+function wasPriceOf(it) { const v = Number(storeDataOf(it).was_price); return (isFinite(v) && v > 0) ? v : 0; }
+function storeDiscount(it) {
+  const p = Number(it && it.price) || 0, w = wasPriceOf(it);
+  if (!w || w <= p) return 0;
+  return Math.round((w - p) / w * 100);
+}
+function moneyEG(v) { const n = Number(v) || 0; return (Math.round(n * 100) / 100).toString(); }
+async function loadStore() {
+  const r = await sb.from('store_items').select('*').order('id');
+  if (r.error) { state.store = []; state.storeErr = r.error.message; return; }
+  state.store = r.data || [];
+  state.storeErr = '';
+}
+async function loadDeviceNotify() {
+  state.devices = null;
+  const r = await sb.from('devices').select('store_notify,offer_notify,content_notify');
+  if (r.error) { state.devices = { err: r.error.message }; return; }
+  const rows = r.data || [];
+  const on = k => rows.filter(x => x && x[k] === true).length;
+  state.devices = { total: rows.length, store: on('store_notify'), offer: on('offer_notify'), content: on('content_notify') };
+}
+/* نداء الإشعار على السيرفر: notify_store(kind, id). بنجرب أسماء الباراميترات الشائعة مرة واحدة بس لو الدالة مش موجودة. */
+async function callNotifyStore(kind, id) {
+  const tries = [{ kind: kind, id: id }, { p_kind: kind, p_id: id }, { p_type: kind, p_id: id }, { type: kind, id: id }];
+  let last = '';
+  for (const args of tries) {
+    const r = await sb.rpc('notify_store', args);
+    if (!r.error) return { ok: true };
+    last = String((r.error && r.error.message) || r.error || '');
+    if (!/does not exist|schema cache|Could not find the function|no function matches/i.test(last)) return { ok: false, error: last };
+  }
+  return { ok: false, error: last };
+}
+function renderStoreRows() {
+  const box = $('#storeRows');
+  if (!box) return;
+  const all = state.store || [];
+  const list = state.storeFilter === 'offers' ? all.filter(it => storeDiscount(it) > 0) : all;
+  if (state.storeErr) { box.innerHTML = '<div class="hint">مش قادر أقرا المتجر: ' + esc(state.storeErr) + '</div>'; return; }
+  if (!all.length) { box.innerHTML = '<div class="hint">مفيش منتجات في المتجر لسه — المنتجات بتتضاف من تطبيق الأدمن، وهنا بتظبط سعرها والسعر قبل الخصم.</div>'; return; }
+  if (!list.length) { box.innerHTML = '<div class="hint">مفيش منتجات عليها خصم دلوقتي.</div>'; return; }
+  box.innerHTML = '';
+  list.forEach(it => {
+    const pct = storeDiscount(it);
+    const row = document.createElement('div');
+    row.className = 'st-row';
+    row.style.cssText = 'display:flex;gap:8px;align-items:flex-end;flex-wrap:wrap;padding:8px 0;border-bottom:1px solid var(--line)';
+    row.innerHTML = '<div style="flex:1 1 160px;min-width:140px"><div style="font-weight:600">' + esc(it.title || '(بدون اسم)') + '</div>'
+      + '<div class="hint">' + (pct ? ('خصم ' + pct + '٪') : 'من غير خصم') + '</div></div>'
+      + '<label style="flex:0 0 96px"><div class="hint">السعر</div><input class="st-price" data-id="' + esc(String(it.id)) + '" inputmode="decimal" value="' + esc(moneyEG(it.price)) + '" style="width:96px"></label>'
+      + '<label style="flex:0 0 120px"><div class="hint">السعر قبل الخصم</div><input class="st-was" data-id="' + esc(String(it.id)) + '" inputmode="decimal" value="' + (wasPriceOf(it) ? esc(moneyEG(wasPriceOf(it))) : '') + '" placeholder="—" style="width:120px"></label>'
+      + '<span class="st-pct" data-id="' + esc(String(it.id)) + '" style="min-width:64px;font-weight:600">' + (pct ? (pct + '٪') : '—') + '</span>';
+    if (pct) {
+      const b = document.createElement('button');
+      b.className = 'btn btn-sm'; b.textContent = 'إشعار بالعرض';
+      b.onclick = () => sendOfferNotice(it);
+      row.appendChild(b);
+    }
+    box.appendChild(row);
+  });
+}
+function numFrom(el) {
+  return String(el.value || '').trim().replace(/[٠-٩]/g, d => '٠١٢٣٤٥٦٧٨٩'.indexOf(d));
+}
+async function saveStore() {
+  const msg = $('#storeMsg');
+  const setMsg2 = (t, cls) => { if (msg) { msg.textContent = t; msg.className = 'hint' + (cls ? ' ' + cls : ''); } };
+  const rows = (state.store || []);
+  const byId = {};
+  rows.forEach(it => { byId[String(it.id)] = it; });
+  const next = {};
+  const bad = [];
+  Array.prototype.forEach.call(document.querySelectorAll('#storeRows .st-price'), el => {
+    const id = el.getAttribute('data-id');
+    const v = numFrom(el), n = Number(v);
+    if (!v || !isFinite(n) || n < 0) { bad.push('سعر غير صالح: ' + ((byId[id] || {}).title || id)); return; }
+    next[id] = next[id] || {}; next[id].price = n;
+  });
+  Array.prototype.forEach.call(document.querySelectorAll('#storeRows .st-was'), el => {
+    const id = el.getAttribute('data-id');
+    const v = numFrom(el);
+    if (!v) { next[id] = next[id] || {}; next[id].was = 0; return; }
+    const n = Number(v);
+    if (!isFinite(n) || n < 0) { bad.push('السعر قبل الخصم غير صالح: ' + ((byId[id] || {}).title || id)); return; }
+    next[id] = next[id] || {}; next[id].was = n;
+  });
+  if (bad.length) return setMsg2(bad[0], 'err');
+  let changed = 0;
+  for (const id of Object.keys(next)) {
+    const it = byId[id]; if (!it) continue;
+    const curP = Number(it.price) || 0, curW = wasPriceOf(it);
+    const p = (next[id].price != null) ? next[id].price : curP;
+    const w = (next[id].was != null) ? next[id].was : curW;
+    if (p === curP && w === curW) continue;
+    if (w && w <= p) return setMsg2('السعر قبل الخصم لازم يكون أكبر من السعر: ' + (it.title || id), 'err');
+    const d = Object.assign({}, storeDataOf(it));
+    if (w > 0) d.was_price = w; else delete d.was_price;
+    const r = await sb.from('store_items').update({ price: p, data: d }).eq('id', it.id);
+    if (r.error) return setMsg2('مش قادر يحفظ: ' + r.error.message, 'err');
+    it.price = p; it.data = d; changed++;
+  }
+  setMsg2(changed ? ('اتحفظ ' + changed + ' منتج') : 'مفيش تغيير', changed ? '' : '');
+  renderStoreRows();
+}
+async function sendOfferNotice(it) {
+  const pct = storeDiscount(it);
+  if (!pct) return toast('مفيش خصم على المنتج ده', 'err');
+  const ok = await confirmDialog({
+    title: 'إشعار بالعرض',
+    body: 'هيتبعت إشعار عرض لكل الأجهزة المفعّلة إشعارات المتجر:\n«خصم ' + pct + '٪ على ' + String(it.title || '') + '»'
+      + '\nالسعر ' + moneyEG(it.price) + ' جنيه بدل ' + moneyEG(wasPriceOf(it)) + '.',
+    ok: 'ابعت الإشعار'
+  });
+  if (!ok) return;
+  const r = await callNotifyStore('offer', it.id);
+  if (!r.ok) return toast('مش قادر أبعت الإشعار: ' + r.error, 'err');
+  toast('إشعار العرض اتبعت', 'ok');
+}
+async function openStore() {
+  const host = $('#modalHost');
+  host.innerHTML = '<div class="modal"><div class="modal-card" style="max-width:760px"><h3>المتجر</h3>'
+    + '<p class="hint">السعر قبل الخصم بيتحفظ على المنتج، والنسبة بتتحسب لوحدها. «العروض» هي المنتجات اللي عليها خصم.</p>'
+    + '<div id="storeNotifyBox" class="hint" style="margin:6px 0 10px"></div>'
+    + '<div style="display:flex;gap:8px;margin:6px 0 10px"><button class="btn btn-sm" id="stAll">الكل</button>'
+    + '<button class="btn btn-sm btn-ghost" id="stOffers">العروض</button></div>'
+    + '<div id="storeRows" style="max-height:50vh;overflow:auto"></div>'
+    + '<div class="hint" id="storeMsg" style="margin-top:8px"></div>'
+    + '<div class="modal-acts"><button class="btn btn-primary" id="storeSave">حفظ</button>'
+    + '<button class="btn" id="storeClose">إغلاق</button></div></div></div>';
+  const close = () => { host.innerHTML = ''; };
+  $('#storeClose').onclick = close;
+  $('.modal', host).onclick = e => { if (e.target.classList.contains('modal')) close(); };
+  state.storeFilter = state.storeFilter || 'all';
+  const paintChips = () => {
+    $('#stAll').className = 'btn btn-sm' + (state.storeFilter === 'all' ? '' : ' btn-ghost');
+    $('#stOffers').className = 'btn btn-sm' + (state.storeFilter === 'offers' ? '' : ' btn-ghost');
+  };
+  $('#stAll').onclick = () => { state.storeFilter = 'all'; paintChips(); renderStoreRows(); };
+  $('#stOffers').onclick = () => { state.storeFilter = 'offers'; paintChips(); renderStoreRows(); };
+  $('#storeSave').onclick = saveStore;
+  paintChips();
+  await Promise.all([loadStore(), loadDeviceNotify()]);
+  const dv = state.devices || {};
+  const nb = $('#storeNotifyBox');
+  if (nb) {
+    nb.innerHTML = dv.err
+      ? ('مش قادر أقرا إعدادات الأجهزة: ' + esc(dv.err))
+      : ('إشعارات المتجر على ' + dv.store + ' من ' + dv.total + ' جهاز · إشعارات العروض على ' + dv.offer + ' من ' + dv.total + ' جهاز. الإعداد لكل جهاز من جوه التطبيق.');
+  }
+  renderStoreRows();
+}
 /* ================= عمليات على العناصر ================= */
+/* نسخة الشعبة (copy-on-write): بتتعمل أول مرة تتعدّل أو تتشال من جوه شعبة */
+async function forkForTrack(base, track) {
+  const d = dOf(base);
+  const row = {
+    id: 'c' + Date.now() + '-' + Math.floor(100 + Math.random() * 900),
+    title: base.title || '', level: base.level || '', stage: base.stage || '', subject: base.subject || '',
+    kind: base.kind || '', term: base.term || '', file: base.file || '', active: base.active !== false,
+    added: base.added || todayStr(), position: Number(base.position || 0),
+    data: Object.assign({}, d, { shared: String(d.shared), shared_of: String(base.id), track: String(track) })
+  };
+  if (base.academic_year) row.academic_year = base.academic_year;
+  if (base.year) row.year = base.year;
+  if (base.unit) row.unit = base.unit;
+  const r = await sb.from('content_items').insert(row).select();
+  if (r.error) throw new Error(r.error.message);
+  const saved = (r.data && r.data[0]) ? r.data[0] : row;
+  state.items.unshift(saved);
+  // نفس حالة الظهور بتتنسخ للفرع عشان الملف ما يتغيّرش شكله
+  const v = state.vis[base.id];
+  if (v) {
+    state.vis[saved.id] = { s: Number(v.s), k: v.k || 'item' };
+    try { await persistVis(); } catch (e) { }
+  }
+  clearTreeCache();
+  return saved;
+}
+/* لو الصف مشترك وأحنا جوه شعبة: بنشتغل على فرع الشعبة، والأصل زي ما هو */
+async function forTrackEdit(it) {
+  if (!isSharedBase(it) || !inTrackView()) return it;
+  const tr = String(state.sel.sc.track);
+  const ex = forkOf(it.id, tr);
+  if (ex) return ex;
+  const f = await forkForTrack(it, tr);
+  toast('التعديل ده لـ«' + tr + '» بس — باقي الشعب زي ما هي', '');
+  return f;
+}
+/* حذف الصف والملف نهائيًا — من غير أي تأكيد (التأكيد بيتعمل قبله) */
+async function deleteRowHard(it) {
+  const file = String(it.file || '');
+  const marker = '/object/public/' + BUCKET + '/';
+  let fileNote = '';
+  if (file.indexOf(marker) >= 0) {
+    const key = decodeURIComponent(file.substring(file.indexOf(marker) + marker.length));
+    const rm = await sb.storage.from(BUCKET).remove([key]);
+    if (rm.error) fileNote = 'الملف ما اتمسحش من التخزين: ' + rm.error.message;
+    else if (!rm.data || !rm.data.length) fileNote = 'السطر اتحذف، بس الملف نفسه لسه في التخزين (bucket media محتاج policy قراءة للموظفين عشان الحذف يشتغل).';
+  }
+  const r = await sb.from('content_items').delete().eq('id', it.id);
+  if (r.error) throw new Error(r.error.message);
+  state.items = state.items.filter(x => x.id !== it.id);
+  return fileNote;
+}
+async function restoreSharedFork(it) {
+  const tr = String(dOf(it).track || '');
+  const ok = await confirmDialog({
+    title: 'رجّع الأصل',
+    body: 'هتتشال نسخة «' + tr + '» ويرجع الملف المشترك زي ما هو في الشعبة دي.',
+    ok: 'رجّع الأصل'
+  });
+  if (!ok) return;
+  const r = await sb.from('content_items').delete().eq('id', it.id);
+  if (r.error) return toast('مش قادر يرجّع: ' + r.error.message, 'err');
+  state.items = state.items.filter(x => x.id !== it.id);
+  toast('رجع الأصل لـ«' + tr + '»', 'ok'); clearTreeCache(); renderMain(); renderTree();
+}
 async function renameItem(it) {
   const v = await promptDialog({ title: 'إعادة تسمية', label: 'الاسم اللي هيظهر في التطبيق', value: it.title || '' });
   if (!v || v === it.title) return;
+  try { it = await forTrackEdit(it); } catch (e) { return toast('مش قادر يعمل نسخة للشعبة: ' + e.message, 'err'); }
   const r = await sb.from('content_items').update({ title: v }).eq('id', it.id);
   if (r.error) return toast('مش قادر يعدّل: ' + r.error.message, 'err');
   it.title = v; toast('اتغيّر الاسم', 'ok'); renderMain(); renderTree();
@@ -1447,6 +1747,46 @@ async function setActive(it, on) {
   it.active = on; toast(on ? 'رجع يظهر في التطبيق' : 'اتشال من التطبيق (لسه محفوظ)', 'ok'); renderMain(); renderTree();
 }
 async function deleteItem(it) {
+  const shBase = isSharedBase(it);
+  const tr = inTrackView() ? String(state.sel.sc.track) : '';
+  if (sharedOfOf(it) && tr) { return restoreSharedFork(it); }
+  if (shBase && tr) {
+    const ok = await confirmDialog({
+      title: 'شيله من شعبة واحدة',
+      body: '«' + (it.title || '') + '» هيتشال من «' + tr + '» بس، وهيفضل ظاهر في باقي الشعب. الملف نفسه مش هيتمسح.',
+      ok: 'شيله من ' + tr
+    });
+    if (!ok) return;
+    let f = forkOf(it.id, tr);
+    try {
+      if (!f) f = await forkForTrack(it, tr);
+      const r = await sb.from('content_items').update({ active: false }).eq('id', f.id);
+      if (r.error) return toast('مش قادر يشيله: ' + r.error.message, 'err');
+      f.active = false;
+    } catch (e) { return toast('مش قادر يشيله: ' + e.message, 'err'); }
+    toast('اتشال من «' + tr + '» بس', 'ok'); clearTreeCache(); renderMain(); renderTree();
+    return;
+  }
+  if (shBase && !tr) {
+    const fk = forksOf(it.id);
+    const ok = await confirmDialog({
+      title: 'حذف من المشترك',
+      body: 'هيتحذف «' + (it.title || '') + '» من كل الشعب (' + ((sharedGroupOf(sharedIdOf(it)) || {}).tracks || []).join('، ') + ').'
+        + (fk.length ? ' وفيه ' + fk.length + ' نسخة فرعية هتتشال معاه.' : '') + ' مفيش رجعة.',
+      ok: 'احذف من كل الشعب', danger: true
+    });
+    if (!ok) return;
+    for (const f of fk) {
+      const d = await sb.from('content_items').delete().eq('id', f.id);
+      if (!d.error) state.items = state.items.filter(x => x.id !== f.id);
+    }
+    try {
+      const note = await deleteRowHard(it);
+      toast(note || 'اتحذف من كل الشعب', note ? 'err' : 'ok');
+    } catch (e) { return toast('مش قادر يحذف: ' + e.message, 'err'); }
+    clearTreeCache(); renderMain(); renderTree();
+    return;
+  }
   const ok = await confirmDialog({
     title: 'حذف نهائي',
     body: 'هيتحذف «' + (it.title || '') + '» من السيرفر ومعاه الملف. مفيش رجعة. لو عايز تخفيه بس، استخدم «إخفاء».',
@@ -1469,6 +1809,7 @@ async function deleteItem(it) {
 }
 /* كل «+» في الشجرة: نصها + اللي بتعمله فعلًا. مفيش زرار بيقول حاجة ويعمل حاجة تانية. */
 function plusFor(node) {
+  if (node.type === 'sharedroot' || node.type === 'shared') return null;
   if (node.type === 'level' || node.type === 'stage') return { title: 'إضافة صف', run: () => addStage(node.sc.level) };
   if (node.type === 'term' || node.type === 'track') return { title: 'إضافة مادة', run: () => addSubject(node.sc) };
   if (node.type === 'subject') return { title: 'إضافة خانة', run: () => addFlow(node) };
@@ -1562,6 +1903,7 @@ async function setItemTerm(it) {
     ok: 'غيّر الترم'
   });
   if (!ok) return;
+  try { it = await forTrackEdit(it); } catch (e) { return toast('مش قادر يعمل نسخة للشعبة: ' + e.message, 'err'); }
   const r = await sb.from('content_items').update({ term: choice }).eq('id', it.id);
   if (r.error) return toast('مش قادر أغيّر الترم: ' + r.error.message, 'err');
   it.term = choice;
@@ -1718,6 +2060,7 @@ function buildRow(file, sc, url, id) {
   if (state.year) row.academic_year = state.year;
   if (sc.year) row.year = String(sc.year);
   if (sc.track) row.data.track = sc.track;
+  if (sc.shared) row.data.shared = String(sc.shared);
   return row;
 }
 function uploadOne(file, sc) {
@@ -1891,6 +2234,7 @@ async function setItemYear(it) {
     body: '«' + (it.title || 'بدون اسم') + '» هيتحول من «' + (cur || 'بدون سنة') + '» لـ«' + val + '». ' + effect
   });
   if (!ok) return;
+  try { it = await forTrackEdit(it); } catch (e) { return toast('مش قادر يعمل نسخة للشعبة: ' + e.message, 'err'); }
   const r = await sb.from('content_items').update({ academic_year: val }).eq('id', it.id);
   if (r.error) return toast('مش قادر: ' + r.error.message, 'err');
   it.academic_year = val;
@@ -2491,6 +2835,7 @@ $('#expandAll').addEventListener('click', () => {
 $('#collapseAll').addEventListener('click', () => { state.open.clear(); renderTree(); });
 $('#treeSearch').addEventListener('input', e => { state.q = e.target.value; renderTree(); });
 $('#yearBtn').addEventListener('click', () => changeYear());
+$('#storeBtn').addEventListener('click', () => openStore());
 sb.auth.onAuthStateChange((evt, session) => { if (session) state.session = session; });
 
 boot();
