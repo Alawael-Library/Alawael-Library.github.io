@@ -303,6 +303,26 @@ const BUCKET = 'media';
 const MAX_BYTES = 50 * 1024 * 1024;   // حد الباقة
 const LIMIT_MSG = 'الملف أكبر من 50 ميجا — الحد الأقصى للباقة. ارفعه أصغر أو قسّمه.';
 
+/* ================= شكل صفوف app_config =================
+   الترس بيكتب ui_home كـنص JSON جوه قيمة (double-encoded)، وبعض الصفوف ممكن تكون كائن عادي.
+   cfgParse بيفك الاتنين، وcfgWrite بيرجّع بنفس الشكل اللي كان متخزن — عشان اللوحة ما تغيّرش شكل الصف
+   ولا تمسح أي مفتاح الترس شايله. لو النص مش JSON مقروء، bad = true والحفظ يتوقف بدل ما يكتب فوقه. */
+function cfgParse(raw) {
+  if (raw == null) return { obj: {}, wasString: false, bad: false };
+  if (typeof raw === 'string') {
+    const t = raw.trim();
+    if (!t) return { obj: {}, wasString: true, bad: false };
+    try {
+      const o = JSON.parse(t);
+      if (!o || typeof o !== 'object' || Array.isArray(o)) return { obj: {}, wasString: true, bad: true };
+      return { obj: o, wasString: true, bad: false };
+    } catch (e) { return { obj: {}, wasString: true, bad: true }; }
+  }
+  if (typeof raw !== 'object' || Array.isArray(raw)) return { obj: {}, wasString: false, bad: true };
+  return { obj: raw, wasString: false, bad: false };
+}
+function cfgWrite(obj, wasString) { return wasString ? JSON.stringify(obj) : obj; }
+
 /* بيانات المراحل/الجامعات الافتراضية — نفس المدمج في التطبيق (content.json)،
    وتُستبدل من app_config.tree أول ما يتكتب على السيرفر. */
 const LEVELS0 = [{"id": "primary", "name": "ابتـدائي", "short": "ابتدائي", "icon": "pen", "stages": ["الأول", "الثاني", "الثالث", "الرابع", "الخامس", "السادس"], "cardName": "المرحلة الابتدائية", "stretch": ""}, {"id": "prep", "name": "إعـدادي", "short": "إعدادي", "icon": "doc", "stages": ["الأول", "الثاني", "الثالث"], "cardName": "المرحلة الإعدادية", "stretch": ""}, {"id": "secondary", "name": "ثانـوي", "short": "ثانوي", "icon": "books", "stages": ["الأول", "الثاني", "الثالث"], "cardName": "المرحلة الثانوية", "stretch": "ن"}, {"id": "university", "name": "جامـعة", "short": "جامعة", "icon": "user", "stages": [], "cardName": "التعليم الجامعي", "stretch": "ج"}];
@@ -943,7 +963,7 @@ async function loadVis() {
   const r = await sb.from('app_config').select('value').eq('key', VIS_KEY).limit(1);
   if (r.error) { state.visReady = null; return; }
   state.visMissing = !(r.data && r.data.length);
-  const val = (r.data && r.data[0] && r.data[0].value) || {};
+  const val = cfgParse((r.data && r.data[0]) ? r.data[0].value : null).obj;
   const vis = val.visibility || {};
   const arr = Array.isArray(vis.nodes) ? vis.nodes : [];
   arr.forEach(n => {
@@ -963,10 +983,12 @@ async function persistVis() {
     .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   const cur = await sb.from('app_config').select('value').eq('key', VIS_KEY).limit(1);
   if (cur.error) throw new Error(cur.error.message);
-  const val = Object.assign({}, (cur.data && cur.data[0] && cur.data[0].value) || {});
+  const parsed = cfgParse((cur.data && cur.data[0]) ? cur.data[0].value : null);
+  if (parsed.bad) throw new Error('صف ui_home على السيرفر مش JSON مقروء — الحفظ اتوقف عشان ما نمسحش بيانات الترس');
+  const val = Object.assign({}, parsed.obj);
   const prev = Number((val.visibility || {}).v) || 0;
   val.visibility = { v: Math.max(prev, Number(state.visVer) || 0) + 1, nodes: nodes };
-  const r = await sb.from('app_config').upsert({ key: VIS_KEY, value: val }, { onConflict: 'key' });
+  const r = await sb.from('app_config').upsert({ key: VIS_KEY, value: cfgWrite(val, parsed.wasString) }, { onConflict: 'key' });
   if (r.error) throw new Error(r.error.message);
   state.visVer = val.visibility.v;
 }
@@ -2000,9 +2022,12 @@ async function openSettings() {
   if (u.error) return toast('مش قادر أقرا الإعدادات: ' + u.error.message, 'err');
   const p = await sb.from('app_config').select('value').eq('key', 'print_prices').limit(1);
   if (p.error) return toast('مش قادر أقرا أسعار الطباعة: ' + p.error.message, 'err');
-  const ui = (u.data && u.data[0] && u.data[0].value) || {};
-  const prices = (p.data && p.data[0] && p.data[0].value) || {};
-  state.setBase = { ui: ui, prices: prices };
+  const uiP = cfgParse((u.data && u.data[0]) ? u.data[0].value : null);
+  const prP = cfgParse((p.data && p.data[0]) ? p.data[0].value : null);
+  if (uiP.bad || prP.bad) return toast('إعدادات السيرفر مش JSON مقروء — الحفظ اتوقف عشان ما نمسحش حاجة', 'err');
+  const ui = uiP.obj;
+  const prices = prP.obj;
+  state.setBase = { ui: ui, prices: prices, uiString: uiP.wasString, pricesString: prP.wasString };
   const texts = (ui.texts && typeof ui.texts === 'object' && !Array.isArray(ui.texts)) ? ui.texts : {};
   const chrome = (ui.chrome && typeof ui.chrome === 'object' && !Array.isArray(ui.chrome)) ? ui.chrome : {};
   state.setTabs = (Array.isArray(chrome.tabs) && chrome.tabs.length)
@@ -2135,9 +2160,10 @@ async function saveSettings() {
   try { if (!(await draftGuard())) return setMsg('الحفظ اتلغى — فيه مسودة مش مطبقة في التطبيق', 'err'); }
   catch (e) { return setMsg('الحفظ اتلغى', 'err'); }
 
-  const r1 = await sb.from('app_config').upsert({ key: 'ui_home', value: nextUi }, { onConflict: 'key' });
+  const base2 = state.setBase || {};
+  const r1 = await sb.from('app_config').upsert({ key: 'ui_home', value: cfgWrite(nextUi, !!base2.uiString) }, { onConflict: 'key' });
   if (r1.error) return setMsg('مش قادر يحفظ: ' + r1.error.message, 'err');
-  const r2 = await sb.from('app_config').upsert({ key: 'print_prices', value: nextPrices }, { onConflict: 'key' });
+  const r2 = await sb.from('app_config').upsert({ key: 'print_prices', value: cfgWrite(nextPrices, !!base2.pricesString) }, { onConflict: 'key' });
   if (r2.error) return setMsg('النصوص اتحفظت، بس أسعار الطباعة ما اتحفظتش: ' + r2.error.message, 'err');
   $('#modalHost').innerHTML = '';
   toast('اتحفظ', 'ok');
@@ -2155,11 +2181,12 @@ async function loadDrafts() {
     if (r.error) return;
     (r.data || []).forEach(row => {
       const k = String((row && row.key) || '');
-      const v = row && row.value;
-      const filled = v && (typeof v === 'object' ? Object.keys(v).length > 0 : String(v).trim() !== '');
+      const rawV = row && row.value;
+      const v = cfgParse(rawV).obj;
+      const filled = rawV != null && (typeof rawV === 'object' ? Object.keys(rawV).length > 0 : String(rawV).trim() !== '');
       if (!filled) return;
       if (/draft/i.test(k)) state.drafts.push(k);
-      else if (k === 'ui_home' && typeof v === 'object' && v.screen_draft) {
+      else if (k === 'ui_home' && v && v.screen_draft) {
         const d = v.screen_draft;
         if (typeof d !== 'object' || Object.keys(d).length) state.drafts.push('ui_home.screen_draft');
       }
@@ -2185,14 +2212,21 @@ async function saveTree() {
   const val = Object.assign({}, state.treeExtra || {}, {
     levels: levels, subjects: state.tree.subjects, lessons: state.tree.lessons || {}, universities: state.tree.universities
   });
-  const r = await sb.from('app_config').upsert({ key: 'tree', value: val }, { onConflict: 'key' });
+  const r = await sb.from('app_config').upsert({ key: 'tree', value: cfgWrite(val, !!state.treeString) }, { onConflict: 'key' });
   if (r.error) throw new Error(r.error.message);
   clearTreeCache();
 }
 async function loadTree() {
   const r = await sb.from('app_config').select('key,value').eq('key', 'tree');
   if (r.error) { state.tree = defaultTree(); return; }
-  state.tree = (r.data && r.data.length) ? normalizeTree(r.data[0].value) : defaultTree();
+  if (r.data && r.data.length) {
+    const tp = cfgParse(r.data[0].value);
+    state.treeString = tp.wasString;
+    state.tree = normalizeTree(tp.bad ? {} : tp.obj);
+  } else {
+    state.treeString = false;
+    state.tree = defaultTree();
+  }
 }
 function subjectsKey(sc) { if (sc.level === 'university') return null; return sc.track ? (sc.level + '|' + sc.stage + '|' + sc.track) : (sc.level + '|' + sc.stage); }
 function currentSubjectList(sc) { return subjectsForNode({ level: sc.level, stage: sc.stage, track: sc.track, faculty: sc.faculty, year: sc.year, term: sc.term }); }
