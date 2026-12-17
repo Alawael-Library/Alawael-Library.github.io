@@ -238,6 +238,13 @@
 </div>
 
 <div id="app" hidden>
+  <div id="draftBar" hidden style="display:none;gap:10px;align-items:center;flex-wrap:wrap;padding:8px 16px;background:#fff7e3;border-bottom:1px solid #eadcbe;font-size:13px;color:#6b4f1d">
+    <b>مسودة من اللوحة — مش منشورة للطلبة</b>
+    <span id="draftInfo" style="color:#8a6d3b"></span>
+    <span class="grow" style="flex:1"></span>
+    <button class="btn btn-sm btn-gold" id="draftPublish">تطبيق ونشر للكل</button>
+    <button class="btn btn-sm" id="draftDiscard">إلغاء المسودة</button>
+  </div>
   <div class="topbar">
     <div class="brand">
       <div class="brand-mark">أ</div>
@@ -911,6 +918,7 @@ function rootNodes() {
    العقدة الغايبة من nodes = ظاهر. الوراثة بادئة: عقدة حالتها 1 أو 2 بتحجب كل اللي مساره يبدأ منها.
    الحالات عرض بس: مفيش أي حجب على مستوى الكتابة، والأدمن بيضيف جوه المخفي عادي. */
 const VIS_KEY = 'ui_home';
+const PANEL_VIS_KEY = 'panel_visibility';   // بند ١٩: علامات اللوحة في مفتاحها هي
 const VIS_LABEL = { 0: 'ظاهر', 1: 'باهت', 2: 'مخفي' };
 const VIS_TITLE = {
   0: 'ظاهر للطالب',
@@ -1030,39 +1038,47 @@ function visEffective(id) {
   return { s: worst, by: by };
 }
 
+/* بند ١٩: العلامات بتتحفظ في مفتاح خاص باللوحة (panel_visibility) — مش بنكتب في ui_home.visibility
+   لحد ما الباني يأكد شكل المعرّفات اللي التطبيق بيقراها. مفيش أي كتابة على المفاتيح الحقيقية من هنا. */
 async function loadVis() {
   state.vis = {}; state.visVer = 0; state.visReady = false;
-  const r = await sb.from('app_config').select('value').eq('key', VIS_KEY).limit(1);
+  const r = await sb.from('app_config').select('value').eq('key', PANEL_VIS_KEY).limit(1);
   if (r.error) { state.visReady = null; return; }
-  state.visMissing = !(r.data && r.data.length);
-  const val = cfgParse((r.data && r.data[0]) ? r.data[0].value : null).obj;
-  const vis = val.visibility || {};
-  const arr = Array.isArray(vis.nodes) ? vis.nodes : [];
+  const hasOwn = !!(r.data && r.data.length);
+  const own = cfgParse(hasOwn ? r.data[0].value : null).obj || {};
+  let arr = Array.isArray(own.nodes) ? own.nodes : [];
+  state.visVer = Number(own.v) || 0;
+  state.visImported = 0;
+  if (!hasOwn) {
+    // استيراد أول مرة من الخريطة القديمة اللي كانت في ui_home — قراءة بس، مفيش كتابة عليها
+    try {
+      const u = await sb.from('app_config').select('value').eq('key', VIS_KEY).limit(1);
+      const uv = cfgParse((u.data && u.data[0]) ? u.data[0].value : null).obj || {};
+      const old = uv.visibility || {};
+      if (Array.isArray(old.nodes) && old.nodes.length) {
+        arr = old.nodes;
+        state.visVer = Number(old.v) || 0;
+        state.visImported = arr.length;
+      }
+    } catch (e) {}
+  }
   arr.forEach(n => {
     const id = String((n && n.id) || '').trim();
     const sv = Number(n && n.s);
     if (!id || (sv !== 1 && sv !== 2)) return;
     state.vis[id] = { s: sv, k: String((n && n.k) || '') };
   });
-  state.visVer = Number(vis.v) || 0;
   state.visReady = true;
 }
 /* قراءة الصف، تعديل visibility بس، كتابة رجوع — ممنوع نمسح أي مفتاح تاني في ui_home */
 async function persistVis() {
-  if (!(await draftGuard())) throw new Error('اتلغى الحفظ — فيه مسودة مش مطبقة في التطبيق');
   const nodes = Object.keys(state.vis)
     .map(id => ({ k: state.vis[id].k || 'node', id: id, s: Number(state.vis[id].s) }))
     .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
-  const cur = await sb.from('app_config').select('value').eq('key', VIS_KEY).limit(1);
-  if (cur.error) throw new Error(cur.error.message);
-  const parsed = cfgParse((cur.data && cur.data[0]) ? cur.data[0].value : null);
-  if (parsed.bad) throw new Error('صف ui_home على السيرفر مش JSON مقروء — الحفظ اتوقف عشان ما نمسحش بيانات الترس');
-  const val = Object.assign({}, parsed.obj);
-  const prev = Number((val.visibility || {}).v) || 0;
-  val.visibility = { v: Math.max(prev, Number(state.visVer) || 0) + 1, nodes: nodes };
-  const r = await sb.from('app_config').upsert({ key: VIS_KEY, value: cfgWrite(val, parsed.wasString) }, { onConflict: 'key' });
+  const val = { v: (Number(state.visVer) || 0) + 1, nodes: nodes };
+  const r = await sb.from('app_config').upsert({ key: PANEL_VIS_KEY, value: val }, { onConflict: 'key' });
   if (r.error) throw new Error(r.error.message);
-  state.visVer = val.visibility.v;
+  state.visVer = val.v;
 }
 
 async function setVisTargets(ids, sv, label) {
@@ -2792,6 +2808,147 @@ function intOrNull(v) {
   if (!isFinite(n) || Math.floor(n) !== n || n < 0) return NaN;
   return n;
 }
+/* ================= مسودة اللوحة ← «تطبيق ونشر للكل» (بند ١٨) =================
+   أي حفظ من اللوحة بيكتب في مفتاح مسودة خاص بيها: app_config.panel_draft.
+   التطبيق مش بيقرا المفتاح ده، فالطلبة مش بيتأثروا بأي ضغطة غلط.
+   النشر بيحصل بس من زرار «تطبيق ونشر للكل»، وبيعمل: نسخة من الحالي في ui_home_prev،
+   يزوّد ui_home_version، يكتب المفتاح الحقيقي، وبعدها قراءة راجعة للمقارنة.
+   بوابة: لو التطبيق عنده مسودة لسه مش مطبقة، النشر يتوقف. */
+const DRAFT_KEY = 'panel_draft';
+const LIVE_UI = 'ui_home';
+const LIVE_PRICES = 'print_prices';
+const LIVE_TREE = 'tree';
+const DRAFT_SECTIONS = [
+  { k: 'ui', live: LIVE_UI, label: 'النصوص والشريط واللوجو' },
+  { k: 'prices', live: LIVE_PRICES, label: 'أسعار الطباعة' },
+  { k: 'tree', live: LIVE_TREE, label: 'الشجرة' }
+];
+
+async function cfgReadKey(key) {
+  const r = await sb.from('app_config').select('key,value').eq('key', key).limit(1);
+  if (r.error) throw new Error('مش قادر أقرا ' + key + ': ' + r.error.message);
+  const row = (r.data && r.data[0]) ? r.data[0] : null;
+  return { row: row, value: row ? row.value : null, missing: !row };
+}
+async function cfgWriteKey(key, value) {
+  const r = await sb.from('app_config').upsert({ key: key, value: value }, { onConflict: 'key' });
+  if (r.error) throw new Error('مش قادر أكتب ' + key + ': ' + r.error.message);
+}
+function sigOf(v) {
+  try { return JSON.stringify(cfgParse(v).obj); } catch (e) { return String(v); }
+}
+function draftSections() {
+  const d = state.draft || {};
+  return DRAFT_SECTIONS.filter(x => d[x.k] != null);
+}
+function draftHasContent(d) {
+  return !!d && DRAFT_SECTIONS.some(x => d[x.k] != null);
+}
+async function loadPanelDraft() {
+  state.draft = null;
+  try {
+    const g = await cfgReadKey(DRAFT_KEY);
+    const p = cfgParse(g.value);
+    if (draftHasContent(p.obj)) state.draft = p.obj;
+  } catch (e) { state.draft = null; }
+  renderDraftBar();
+}
+async function savePanelDraft(patch, label) {
+  const cur = state.draft || {};
+  const next = Object.assign({}, cur, patch, { at: new Date().toISOString(), by: (state.me && state.me.email) || '' });
+  next.base = Object.assign({}, cur.base || {});
+  for (const sec of DRAFT_SECTIONS) {
+    if (patch[sec.k] == null || next.base[sec.k]) continue;
+    const g = await cfgReadKey(sec.live);
+    next.base[sec.k] = sigOf(g.value);
+  }
+  await cfgWriteKey(DRAFT_KEY, next);
+  state.draft = next;
+  renderDraftBar();
+  toast('اتحفظ في المسودة' + (label ? ' (' + label + ')' : '') + ' — لسه مش منشور للطلبة', 'ok');
+}
+async function discardPanelDraft() {
+  if (!draftHasContent(state.draft)) return toast('مفيش مسودة', 'err');
+  const ok = await confirmDialog({
+    title: 'إلغاء المسودة',
+    body: 'المسودة هتتشال، واللي في التطبيق للطلبة يفضل زي ما هو. مفيش حاجة هتتنشر.',
+    ok: 'الغي المسودة', danger: true
+  });
+  if (!ok) return;
+  await cfgWriteKey(DRAFT_KEY, {});
+  state.draft = null;
+  renderDraftBar();
+  toast('المسودة اتلغت — مفيش حاجة اتنشرت', 'ok');
+}
+function renderDraftBar() {
+  const bar = document.getElementById('draftBar');
+  const info = document.getElementById('draftInfo');
+  if (!bar) return;
+  const secs = draftSections();
+  if (!secs.length) { bar.style.display = 'none'; bar.hidden = true; return; }
+  bar.style.display = 'flex'; bar.hidden = false;
+  if (info) {
+    const when = state.draft && state.draft.at ? new Date(state.draft.at) : null;
+    const t = when && !isNaN(when) ? when.toLocaleString('ar-EG-u-nu-latn', { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit' }) : '';
+    info.textContent = secs.map(x => x.label).join(' · ') + (t ? ' — آخر تعديل ' + t : '');
+  }
+}
+async function publishPanelDraft() {
+  const secs = draftSections();
+  if (!secs.length) return toast('مفيش مسودة تنشر', 'err');
+  if (state.drafts && state.drafts.length) {
+    return toast('فيه مسودة من التطبيق لسه مش مطبقة (' + state.drafts.join('، ') + ') — طبّقها أو الغيها من التطبيق الأول، وبعدين انشر. مفيش أي حاجة اتكتبت.', 'err');
+  }
+  const ok = await confirmDialog({
+    title: 'تطبيق ونشر للكل',
+    body: 'هيتنشر للطلبة دلوقتي: ' + secs.map(x => x.label).join(' · ') + '.\n'
+      + 'قبل الكتابة هنحفظ نسخة من الإعدادات الحالية في ui_home_prev ونزوّد ui_home_version، وبعد الكتابة هنقرا القيمة من السيرفر ونتأكد إنها زي المسودة بالحرف.',
+    ok: 'طبّق وانشر'
+  });
+  if (!ok) return;
+  const done = [], failed = [];
+  for (const sec of secs) {
+    try {
+      const live = await cfgReadKey(sec.live);
+      const liveSig = sigOf(live.value);
+      const baseSig = (state.draft.base || {})[sec.k];
+      if (baseSig && liveSig !== baseSig) {
+        throw new Error('القيمة الحقيقية اتغيرت بعد ما عملت المسودة — افتح القسم ده من جديد وعدّل، عشان ما نكتبش فوق تعديل أحدث');
+      }
+      const liveParsed = cfgParse(live.value);
+      const nextVal = cfgWrite(state.draft[sec.k], liveParsed.wasString);
+      if (sec.k === 'ui') {
+        if (!live.missing) await cfgWriteKey('ui_home_prev', live.value);
+        const vRow = await cfgReadKey('ui_home_version');
+        const vNum = Number(String(vRow.value == null ? '0' : vRow.value).replace(/"/g, '').trim()) || 0;
+        await cfgWriteKey(LIVE_UI, nextVal);
+        await cfgWriteKey('ui_home_version', String(vNum + 1));
+      } else {
+        await cfgWriteKey(sec.live, nextVal);
+      }
+      const back = await cfgReadKey(sec.live);
+      if (sigOf(back.value) !== sigOf(state.draft[sec.k])) {
+        throw new Error('القراءة الراجعة مختلفة عن المسودة — اتوقف ومفيش تأكيد');
+      }
+      done.push(sec.label);
+    } catch (e) {
+      failed.push(sec.label + ': ' + (e && e.message ? e.message : e));
+    }
+  }
+  if (done.length) {
+    const rest = Object.assign({}, state.draft);
+    DRAFT_SECTIONS.forEach(sec => {
+      if (done.indexOf(sec.label) >= 0) { delete rest[sec.k]; if (rest.base) delete rest.base[sec.k]; }
+    });
+    await cfgWriteKey(DRAFT_KEY, draftHasContent(rest) ? rest : {});
+    state.draft = draftHasContent(rest) ? rest : null;
+    renderDraftBar();
+  }
+  if (failed.length) return toast('اتنشر: ' + done.join('، ') + ' — وفشل: ' + failed.join(' | '), 'err');
+  toast('اتنشر للطلبة: ' + done.join(' · '), 'ok');
+  try { await reload(false); } catch (e) {}
+}
+
 async function saveSettings() {
   const base = state.setBase || { ui: {}, prices: {} };
   const curUi = base.ui || {}, curPrices = base.prices || {};
@@ -2864,13 +3021,12 @@ async function saveSettings() {
   try { if (!(await draftGuard())) return setMsg('الحفظ اتلغى — فيه مسودة مش مطبقة في التطبيق', 'err'); }
   catch (e) { return setMsg('الحفظ اتلغى', 'err'); }
 
-  const base2 = state.setBase || {};
-  const r1 = await sb.from('app_config').upsert({ key: 'ui_home', value: cfgWrite(nextUi, !!base2.uiString) }, { onConflict: 'key' });
-  if (r1.error) return setMsg('مش قادر يحفظ: ' + r1.error.message, 'err');
-  const r2 = await sb.from('app_config').upsert({ key: 'print_prices', value: cfgWrite(nextPrices, !!base2.pricesString) }, { onConflict: 'key' });
-  if (r2.error) return setMsg('النصوص اتحفظت، بس أسعار الطباعة ما اتحفظتش: ' + r2.error.message, 'err');
+  try {
+    await savePanelDraft({ ui: nextUi, prices: nextPrices }, 'النصوص والشريط');
+  } catch (e) {
+    return setMsg('مش قادر يحفظ المسودة: ' + (e && e.message ? e.message : e), 'err');
+  }
   $('#modalHost').innerHTML = '';
-  toast('اتحفظ', 'ok');
 }
 
 /* ================= مسودة الترس ضد كتابة اللوحة =================
@@ -2885,6 +3041,7 @@ async function loadDrafts() {
     if (r.error) return;
     (r.data || []).forEach(row => {
       const k = String((row && row.key) || '');
+      if (k === DRAFT_KEY || k === PANEL_VIS_KEY || k.indexOf('panel_') === 0) return;   // مفاتيح اللوحة مش مسودات التطبيق
       const rawV = row && row.value;
       const v = cfgParse(rawV).obj;
       const filled = rawV != null && (typeof rawV === 'object' ? Object.keys(rawV).length > 0 : String(rawV).trim() !== '');
@@ -2896,6 +3053,26 @@ async function loadDrafts() {
       }
     });
   } catch (e) { state.drafts = []; }
+  // مسودة التطبيق الحقيقية بتتخزن في جدول screen_drafts (owner = المستخدم، screen = home_layout أو home_layout:<path>)
+  // لو الجدول مش متاح للقراءة من اللوحة، بنكمّل من غير بوابة بدل ما نعطّل الشغل.
+  try {
+    const sd = await sb.from('screen_drafts').select('*').limit(50);
+    if (!sd.error && Array.isArray(sd.data)) {
+      const myId = (state.me && state.me.id) ? String(state.me.id) : '';
+      sd.data.forEach(row => {
+        if (!row || typeof row !== 'object') return;
+        const owner = String(row.owner || row.user_id || row.uid || row.student_id || '');
+        if (myId && owner && owner !== myId) return;
+        const screen = String(row.screen || row.screen_key || row.key || '');
+        if (screen && screen.indexOf('home_layout') !== 0) return;
+        const payload = row.data || row.payload || row.cfg || row.value || row.draft;
+        const filled = payload != null && (typeof payload === 'object' ? Object.keys(payload).length > 0 : String(payload).trim() !== '');
+        if (!filled) return;
+        const tag = 'screen_drafts:' + (screen || 'home_layout');
+        if (state.drafts.indexOf(tag) < 0) state.drafts.push(tag);
+      });
+    }
+  } catch (e) { /* الجدول مش متاح — مفيش بوابة */ }
 }
 function draftGuard() {
   if (!state.drafts || !state.drafts.length) return Promise.resolve(true);
@@ -2916,8 +3093,7 @@ async function saveTree() {
   const val = Object.assign({}, state.treeExtra || {}, {
     levels: levels, subjects: state.tree.subjects, lessons: state.tree.lessons || {}, universities: state.tree.universities
   });
-  const r = await sb.from('app_config').upsert({ key: 'tree', value: cfgWrite(val, !!state.treeString) }, { onConflict: 'key' });
-  if (r.error) throw new Error(r.error.message);
+  await savePanelDraft({ tree: val }, 'الشجرة');
   clearTreeCache();
 }
 async function loadTree() {
@@ -3147,6 +3323,8 @@ async function reload(showToast) {
     await loadTree();
     await loadVis();
     await loadDrafts();
+    await loadPanelDraft();
+    state.visImportNote = true;
     const r = await sb.from('content_items').select('*').order('added', { ascending: false }).limit(5000);
     if (r.error) throw new Error(r.error.message);
     state.items = r.data || [];
@@ -3154,8 +3332,8 @@ async function reload(showToast) {
     try { await flushPendingCovers(true); } catch (e) {}
     clearTreeCache();
     renderTree(); renderMain();
-    if (state.drafts && state.drafts.length) banner('فيه مسودة مش مطبقة في التطبيق (' + state.drafts.join('، ') + '). الحفظ من اللوحة بينشر على طول ومش بيشيل المسودة.', 'info');
-    else if (state.visMissing) banner('لسه مفيش حالات محفوظة على السيرفر — أول ما تغيّر حالة أي عنصر هتبدأ تتحفظ.', 'info');
+    if (state.drafts && state.drafts.length) banner('فيه مسودة في التطبيق لسه ما اتطبقتش (' + state.drafts.join('، ') + '). الحفظ من اللوحة بيدخل مسودة اللوحة عادي، بس زرار «تطبيق ونشر للكل» متوقف لحد ما تطبّق مسودة التطبيق أو تلغيها.', 'info');
+    else if (state.visImportNote) banner('الحالات بتتحفظ في اللوحة بس دلوقتي (مش مربوطة بالتطبيق لحد ما شكل المعرّفات يتأكد). ' + (state.visImported ? ('اتنقلت ' + state.visImported + ' حالة من الخريطة القديمة.') : ''), 'info');
     if (showToast) toast('اتحدّث', 'ok');
   } catch (e) {
     banner('مش قادر يقرأ البيانات: ' + e.message, 'err');
@@ -3187,6 +3365,12 @@ $('#logoutBtn').addEventListener('click', async () => {
   showLogin();
 });
 $('#refreshBtn').addEventListener('click', () => reload(true));
+(function () {
+  const dp = document.getElementById('draftPublish');
+  const dd = document.getElementById('draftDiscard');
+  if (dp) dp.addEventListener('click', () => publishPanelDraft());
+  if (dd) dd.addEventListener('click', () => discardPanelDraft());
+})();
 $('#notifyBtn').addEventListener('click', () => sendNotifyAll());
 $('#settingsBtn').addEventListener('click', () => openSettings());
 $('#expandAll').addEventListener('click', () => {
