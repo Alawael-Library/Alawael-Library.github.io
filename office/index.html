@@ -1417,9 +1417,40 @@ $('#exportCsv').addEventListener('click', exportCsv);
 $('#custSearch').addEventListener('input', () => { $('#customers').innerHTML = customersHtml(); });
 $('#studSearch').addEventListener('input', () => { $('#students').innerHTML = studentsHtml(); });
 $('#refreshBtn').addEventListener('click', () => loadAll());
-setInterval(() => {
-  if (!state.loading && !$('#app').hidden && document.visibilityState === 'visible') loadAll();
-}, 90000);
+/* ---------- تحديث فوري: Realtime على الأوردرات، ولو مش متاح فحص خفيف كل ٣٠ ثانية ---------- */
+const LIVE_POLL_MS = 30000;
+let rtCh = null, rtSubscribed = false, pollTimer = null;
+
+function topOrderSig(){
+  let best = '';
+  for (const o of state.orders) { const t = String(o.created_at || ''); if (t > best) best = t; }
+  return best;
+}
+async function checkNewOrders(){
+  if (state.loading || $('#app').hidden || document.visibilityState !== 'visible') return;
+  const r = await sb.from('orders').select('id,created_at').order('created_at', { ascending: false }).limit(1);
+  if (r.error) return;
+  const top = (r.data && r.data[0]) ? String(r.data[0].created_at || '') : '';
+  if (top && top !== topOrderSig()) await loadAll();
+}
+function startPoll(){
+  if (pollTimer) return;
+  pollTimer = setInterval(checkNewOrders, LIVE_POLL_MS);
+}
+function startLive(){
+  if (rtCh) return;
+  try {
+    rtCh = sb.channel('office-orders-live')
+      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'orders' }, () => { loadAll(); })
+      .subscribe((st) => {
+        rtSubscribed = (st === 'SUBSCRIBED');
+        if (st === 'CHANNEL_ERROR' || st === 'TIMED_OUT' || st === 'CLOSED') startPoll();
+      });
+  } catch (e) { startPoll(); return; }
+  setTimeout(() => { if (!rtSubscribed) startPoll(); }, 8000);
+}
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') checkNewOrders(); });
+startLive();
 
 boot();
 </script>
