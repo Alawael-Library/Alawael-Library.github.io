@@ -1711,7 +1711,7 @@ async function openStore() {
   if (nb) {
     nb.innerHTML = dv.err
       ? ('مش قادر أقرا إعدادات الأجهزة: ' + esc(dv.err))
-      : ('إشعارات المتجر على ' + dv.store + ' من ' + dv.total + ' جهاز · إشعارات العروض على ' + dv.offer + ' من ' + dv.total + ' جهاز. الإعداد لكل جهاز من جوه التطبيق.');
+      : ('إشعارات المتجر على ' + dv.store + ' من ' + dv.total + ' جهاز · إشعارات العروض على ' + dv.offer + ' من ' + dv.total + ' جهاز · إشعارات المحتوى على ' + dv.content + ' من ' + dv.total + ' جهاز. الإعداد لكل جهاز من جوه التطبيق.');
   }
   renderStoreRows();
 }
