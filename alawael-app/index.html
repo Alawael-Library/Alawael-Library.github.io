@@ -68,9 +68,9 @@
         حمّل التطبيق
       </a>
       <div class="stats">
-        <div class="stat"><b>0.1.225</b><i>الإصدار</i></div>
-        <div class="stat"><b>34 ميجا</b><i>الحجم</i></div>
-        <div class="stat"><b><span dir="ltr">8+</span></b><i>أندرويد</i></div>
+        <div class="stat"><b id="stVer">0.1.238</b><i>الإصدار</i></div>
+        <div class="stat"><b id="stSize">33.0 ميجا</b><i>الحجم</i></div>
+        <div class="stat"><b id="stDate"><span dir="ltr">17/12/2026</span></b><i>تاريخ النشر</i></div>
       </div>
     </div>
 
@@ -87,5 +87,42 @@
     © الأوائل
   </footer>
 </div>
+<script>
+/* الأرقام بتتقرا لايف من GitHub API وقت فتح الصفحة: أول ما تنشر نسخة جديدة الصفحة تعرضها لوحدها.
+   لو الـAPI مش متاح لأي سبب، الأرقام المكتوبة فوق تفضل زي ما هي والزرار بينزّل آخر نسخة عادي. */
+(function(){
+  var API = "https://api.github.com/repos/Alawael-Library/Al-Awael-App/releases/latest";
+  var v = document.getElementById("stVer"),
+      z = document.getElementById("stSize"),
+      d = document.getElementById("stDate");
+  if(!v || !z || !d) return;
+  function mb(bytes){
+    if(!bytes) return null;
+    var m = bytes / 1048576;
+    return (m >= 10 ? m.toFixed(1) : m.toFixed(2)) + " ميجا";
+  }
+  function dt(iso){
+    if(!iso) return null;
+    try{
+      return new Intl.DateTimeFormat("en-GB", {day:"2-digit", month:"2-digit", year:"numeric"}).format(new Date(iso));
+    }catch(e){ return iso.slice(0,10).split("-").reverse().join("/"); }
+  }
+  try{
+    fetch(API, {headers:{"Accept":"application/vnd.github+json"}, cache:"no-store"})
+      .then(function(r){ if(!r.ok) throw new Error("HTTP " + r.status); return r.json(); })
+      .then(function(rel){
+        var apk = null, list = rel.assets || [];
+        for(var i=0;i<list.length;i++){ if(/\.apk$/i.test(list[i].name)){ apk = list[i]; break; } }
+        if(!apk && list.length) apk = list[0];
+        var tag = (rel.tag_name || "").replace(/^v/, "");
+        if(tag) v.textContent = tag;
+        if(apk){ var sz = mb(apk.size); if(sz) z.textContent = sz; }
+        var dd = dt(rel.published_at);
+        if(dd) d.innerHTML = '<span dir="ltr">' + dd + '</span>';
+      })
+      .catch(function(){ /* fallback: الأرقام المكتوبة تفضل */ });
+  }catch(e){ /* متصفح قديم: الأرقام المكتوبة تفضل */ }
+})();
+</script>
 </body>
 </html>
