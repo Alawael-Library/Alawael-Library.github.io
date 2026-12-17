@@ -2295,27 +2295,80 @@ async function uploadCover(id, blob) {
 }
 function isPdfFile(f) { return /pdf/i.test(String(f && f.type || '')) || /\.pdf$/i.test(String(f && f.name || '')); }
 function isPdfItem(it) { return /\.pdf($|\?)/i.test(String(it && it.file || '')); }
+/* ===== الغلاف: الرفع لوحده مش كفاية — لازم data.cover + data.coverW يتكتبوا ويتأكدوا ===== */
+/* طابور أغلفة اترفعت على التخزين وصفّها ما اتكتبش — بيتعاد كل مرة اللوحة تفتح */
+const COVER_PENDING_KEY = 'alawael_pending_covers';
+function pendingCovers() {
+  try { const v = JSON.parse(safeStorage.getItem(COVER_PENDING_KEY) || '{}'); return (v && typeof v === 'object' && !Array.isArray(v)) ? v : {}; } catch (e) { return {}; }
+}
+function setPendingCover(id, url) {
+  const p = pendingCovers();
+  if (url) p[id] = String(url); else delete p[id];
+  try { safeStorage.setItem(COVER_PENDING_KEY, JSON.stringify(p)); } catch (e) {}
+}
+/* بيكتب cover + coverW على الصف، ويتأكد إن السيرفر حفظهم فعلًا (قراءة راجعة) */
+async function writeCoverFields(id, url) {
+  const cur = await sb.from('content_items').select('data').eq('id', id).limit(1);
+  if (cur.error) throw new Error('مش قادر أقرا الصف: ' + cur.error.message);
+  const base = (cur.data && cur.data[0] && cur.data[0].data && typeof cur.data[0].data === 'object') ? cur.data[0].data : {};
+  const data = Object.assign({}, base, { cover: String(url), coverW: COVER_W });
+  const r = await sb.from('content_items').update({ data: data }).eq('id', id).select('id,data');
+  if (r.error) throw new Error('كتابة الغلاف في الصف فشلت: ' + r.error.message);
+  if (!r.data || !r.data.length) throw new Error('السيرفر ما أكّدش كتابة الغلاف في الصف');
+  // قراءة راجعة مستقلة — مش بنثق في رد التحديث لوحده
+  const chk = await sb.from('content_items').select('data').eq('id', id).limit(1);
+  if (chk.error) throw new Error('مش قادر أتأكد من الغلاف: ' + chk.error.message);
+  const got = (chk.data && chk.data[0] && chk.data[0].data && typeof chk.data[0].data === 'object') ? chk.data[0].data : {};
+  if (String(got.cover || '') !== String(url) || Number(got.coverW) !== Number(COVER_W)) {
+    throw new Error('الغلاف مش متسجل في الصف بعد الكتابة');
+  }
+  return got;
+}
+function applyCoverLocally(id, data) {
+  const live = state.items.find(x => x.id === id);
+  if (live) live.data = data;
+  if (state.sel) renderMain();
+}
 /* بيولّد الغلاف بعد ما الصف يتكتب — أي فشل هنا مش بيفشّل الرفع */
 async function genCoverFor(it, blobOrFile, quiet) {
   try {
+    // ملفات PDF الكبيرة بتاخد وقت في التحويل — ٣٠ ثانية كانت بتقطع الغلاف
     const blob = await Promise.race([
       makeCoverBlob(blobOrFile),
-      new Promise((_, rej) => setTimeout(() => rej(new Error('توليد الغلاف خد وقت أطول من اللازم')), 30000))
+      new Promise((_, rej) => setTimeout(() => rej(new Error('توليد الغلاف خد وقت أطول من اللازم')), 120000))
     ]);
     const url = await uploadCover(it.id, blob);
-    const data = Object.assign({}, dOf(it), { cover: url, coverW: COVER_W });
-    const r = await sb.from('content_items').update({ data: data }).eq('id', it.id);
-    if (r.error) throw new Error(r.error.message);
+    setPendingCover(it.id, url);   // لو الكتابة فشلت، الغلاف محفوظ في الطابور للتصحيح
+    const data = await writeCoverFields(it.id, url);
+    setPendingCover(it.id, null);
     it.data = data;
-    const live = state.items.find(x => x.id === it.id);
-    if (live) live.data = data;
-    if (state.sel) renderMain();
+    applyCoverLocally(it.id, data);
     if (!quiet) toast('غلاف «' + String(it.title || '') + '» اتجهّز', 'ok');
     return true;
   } catch (e) {
-    toast('غلاف «' + String(it.title || '') + '» ما اتولّدش: ' + (e && e.message ? e.message : e), 'err');
+    const msg = (e && e.message ? e.message : String(e));
+    toast('غلاف «' + String(it.title || '') + '» ما اتسجلش: ' + msg + ' — هيتعاد لوحده لما اللوحة تفتح', 'err');
     return false;
   }
+}
+/* بيعيد كتابة أي غلاف اترفع وصفّه ما اتكتبش */
+async function flushPendingCovers(quiet) {
+  const p = pendingCovers();
+  const ids = Object.keys(p);
+  if (!ids.length) return 0;
+  let ok = 0;
+  for (const id of ids) {
+    try {
+      const data = await writeCoverFields(id, p[id]);
+      setPendingCover(id, null);
+      applyCoverLocally(id, data);
+      ok++;
+    } catch (e) {
+      if (!quiet) toast('غلاف ' + id + ' لسه مش متسجل: ' + (e && e.message ? e.message : e), 'err');
+    }
+  }
+  if (ok && !quiet) toast('اتسجل ' + ok + ' غلاف كان ناقص', 'ok');
+  return ok;
 }
 /* تدوير الأغلفة الناقصة للملفات الموجودة */
 async function backfillCovers() {
@@ -2395,7 +2448,9 @@ function uploadOne(file, sc) {
         saved = (q.data && q.data[0]) ? q.data[0] : row;
       }
       ui.ok(); state.items.unshift(saved);
-      if (isPdfFile(file)) genCoverFor(saved, file); // في الخلفية — مش بيوقف الرفع
+      // بنستنى كتابة الغلاف قبل ما نقول خلص — الصف اتكتب خلاص، والانتظار بيمنع إن الصفحة تتقفل
+      // قبل ما data.cover + data.coverW يوصلوا السيرفر (كان بيحصل ويسيب الغلاف ناقص)
+      if (isPdfFile(file)) await genCoverFor(saved, file);
       resolve(true);
     };
     xhr.onerror = () => { ui.fail('مشكلة شبكة أثناء الرفع'); resolve(false); };
@@ -3096,6 +3151,7 @@ async function reload(showToast) {
     if (r.error) throw new Error(r.error.message);
     state.items = r.data || [];
     await loadYear();
+    try { await flushPendingCovers(true); } catch (e) {}
     clearTreeCache();
     renderTree(); renderMain();
     if (state.drafts && state.drafts.length) banner('فيه مسودة مش مطبقة في التطبيق (' + state.drafts.join('، ') + '). الحفظ من اللوحة بينشر على طول ومش بيشيل المسودة.', 'info');
