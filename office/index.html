@@ -424,11 +424,12 @@
         <div class="panel-head"><h3>المتجر</h3><span class="sub">إشعارات المنتجات</span></div>
         <div class="panel-body">
           <div class="banner info show" style="margin-bottom:12px">
-            السويتش ده بيحكم على إشعار «منتج جديد» لما تتنشر منتجات من التطبيق. مقفول افتراضيًا،
-            وبيتخزن على السيرفر في <b>app_config.store_notify</b> — فالتطبيق واللوحة بيقروا نفس القيمة.
+            السويتش ده <b>سويتش رئيسي لإشعارات المتجر كلها</b> — منتج جديد وعروض. لما يتقفل مفيش أي إشعار
+            متجر يوصل لأي جهاز، ولما يتفتح بيوصل للجهاز اللي مفعّل إشعارات المتجر من جوه التطبيق.
+            الافتراضي مفتوح، وبيتخزن على السيرفر في <b>app_config.store_notify</b> — فالتطبيق واللوحة بيقروا نفس القيمة.
           </div>
           <div class="field">
-            <label>إشعار المنتجات الجديدة</label>
+            <label>إشعارات المتجر (سويتش رئيسي)</label>
             <label class="small" style="display:flex;gap:10px;align-items:center;cursor:pointer">
               <input type="checkbox" id="storeNotify" style="width:18px;height:18px">
               <span id="storeNotifyState">جارٍ التحميل…</span>
@@ -1210,13 +1211,17 @@ async function loadStoreNotify(){
   const st = document.getElementById('storeNotifyState');
   if (!el || !st) return;
   const r = await sb.from('app_config').select('value').eq('key', 'store_notify').maybeSingle();
-  let on = false;
-  if (!r.error && r.data && r.data.value !== null && r.data.value !== undefined) {
+  const hasRow = !r.error && r.data && r.data.value !== null && r.data.value !== undefined;
+  let on = true; // الافتراضي المتفق عليه: مفتوح
+  if (hasRow) {
     const v = r.data.value;
     on = (v === true) || String(v).replace(/"/g, '').trim().toLowerCase() === 'true';
   }
   el.checked = on;
-  st.textContent = on ? 'مفتوح' : 'مقفول (الافتراضي)';
+  st.textContent = !hasRow
+    ? 'مفتوح — الافتراضي (لسه متسجّلش على السيرفر)'
+    : (on ? 'مفتوح — سويتش رئيسي لإشعارات المتجر كلها'
+          : 'مقفول — سويتش رئيسي بيقفل إشعارات المتجر كلها');
 }
 
 async function saveStoreNotify(){
@@ -1229,7 +1234,7 @@ async function saveStoreNotify(){
   note.textContent = 'جارٍ الحفظ…';
   const r = await sb.from('app_config').upsert({ key: 'store_notify', value: on }, { onConflict: 'key' });
   if (r.error) { note.style.color = 'var(--red)'; note.textContent = 'مش قادر يحفظ: ' + (r.error.message || ''); return; }
-  if (st) st.textContent = on ? 'مفتوح' : 'مقفول (الافتراضي)';
+  if (st) st.textContent = on ? 'مفتوح — سويتش رئيسي لإشعارات المتجر كلها' : 'مقفول — سويتش رئيسي بيقفل إشعارات المتجر كلها';
   note.textContent = 'اتحفظ على السيرفر: ' + (on ? 'مفتوح' : 'مقفول');
   toast('اتحفظ');
 }
