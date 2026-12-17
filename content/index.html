@@ -935,6 +935,7 @@ function visBase(sc) {
     if (sc.faculty) p.push(String(sc.faculty));
     if (sc.year) p.push(String(sc.year));
   } else if (sc.stage) p.push(String(sc.stage));
+  if (sc.shared) { p.push('shared'); p.push(String(sc.shared)); }
   const t = visTermSeg(sc.term);
   if (t) p.push(t);
   if (sc.subject) p.push(String(sc.subject));
@@ -953,6 +954,10 @@ function visTargets(node) {
   if (node.type === 'level') return [{ k: 'level', id: visJoin(base) }];
   if (node.type === 'stage') return [{ k: 'stage', id: visJoin(base) }];
   if (node.type === 'term') return [{ k: 'term', id: visJoin(base) }];
+  // الشعبة: مقطع زيادة #<اسم الشعبة> عشان مايتعارضش مع حالة الصف
+  if (node.type === 'track') return [{ k: 'track', id: visJoin(base.concat(['#' + String(sc.track || '')])) }];
+  if (node.type === 'sharedroot') return [{ k: 'shared', id: visJoin(base.concat(['shared'])) }];
+  if (node.type === 'shared') return [{ k: 'shared', id: visJoin(base) }];
   if (node.type === 'subject') return [{ k: 'subject', id: visJoin(base) }];
   if (node.type === 'unit') return [{ k: 'unit', id: visJoin(base.concat([sc.unit])) }];
   // الدرس: ملفاته متوزعة على خاناته، فحالته بتتكتب على كل خانة عشان تمسك الدرس كله
@@ -1186,8 +1191,7 @@ function renderNode(node, depth) {
   const c = document.createElement('span'); const n = countOf(node);
   c.className = 'cnt' + (n ? '' : ' zero'); c.textContent = n; row.appendChild(c);
   // حالات الظهور على كل عقدة ليها عنوان في الماب (مرحلة/صف/ترم/مادة/وحدة/درس/خانة)
-  const noVis = !!(node.sc && node.sc.shared) || node.type === 'sharedroot' || node.type === 'shared';
-  if (vids.length && !noVis) row.appendChild(visChip(vids, node.label));
+  if (vids.length) row.appendChild(visChip(vids, node.label));
   // «+» ظاهر على كل مستوى، والنص بيقول اللي بيحصل فعلًا
   const plusSpec = plusFor(node);
   if (plusSpec) {
@@ -1335,6 +1339,7 @@ function renderMain() {
   bCov.title = 'يولّد صورة أول صفحة لكل PDF ملوش غلاف — من غير ما يلمس الملفات نفسها';
   bCov.onclick = () => backfillCovers();
   tools.appendChild(bCov);
+  renderClipBar();
   // اختيار الترم — بيظهر بس لو المكان اللي واقف فيه عنده ترم (الثالث الثانوي شعبة، مفيش عنده ترم)
   if (s.sc && s.sc.term) {
     const tp = document.createElement('span'); tp.className = 'term-pick';
@@ -1476,6 +1481,14 @@ function itemRow(it) {
   d.appendChild(t);
 
   const ops = document.createElement('div'); ops.className = 'ops';
+  const cb = document.createElement('input');
+  cb.type = 'checkbox'; cb.className = 'it-cb';
+  cb.checked = isItemSel(it);
+  cb.disabled = !clip();
+  cb.title = clip() ? 'ضيفه/شيله من الملفات اللي هتتنقل' : 'دوس «نقل» أو «نسخ» على أي ملف الأول';
+  cb.onclick = e => e.stopPropagation();
+  cb.onchange = () => toggleItemSel(it, cb.checked);
+  ops.appendChild(cb);
   const file = String(it.file || '');
   if (file) {
     const a = document.createElement('a'); a.className = 'btn btn-sm btn-ghost'; a.textContent = 'فتح'; a.href = file; a.target = '_blank'; a.rel = 'noopener';
@@ -1494,6 +1507,16 @@ function itemRow(it) {
   vlab.title = '✓ ظاهر · 👁 باهت (باين ومش بيتفتح) · ✗ مخفي';
   ops.appendChild(vlab);
   ops.appendChild(itemVisChip(it));
+  const mv = document.createElement('button'); mv.className = 'btn btn-sm'; mv.textContent = 'نقل';
+  mv.title = 'حدده للنقل، وبعدين افتح المكان واضغط «نقل إلى هنا»';
+  mv.onclick = () => startClip(it, 'move'); ops.appendChild(mv);
+  const cp = document.createElement('button'); cp.className = 'btn btn-sm btn-ghost'; cp.textContent = 'نسخ';
+  cp.title = 'نسخة من الملف في مكان تاني — الأصل بيفضل';
+  cp.onclick = () => startClip(it, 'copy'); ops.appendChild(cp);
+  const up = document.createElement('button'); up.className = 'btn btn-sm btn-ghost'; up.textContent = '▲';
+  up.title = 'طلّع فوق'; up.onclick = () => moveItemPos(it, -1); ops.appendChild(up);
+  const dn = document.createElement('button'); dn.className = 'btn btn-sm btn-ghost'; dn.textContent = '▼';
+  dn.title = 'نزّل تحت'; dn.onclick = () => moveItemPos(it, 1); ops.appendChild(dn);
   const del = document.createElement('button'); del.className = 'btn btn-sm btn-danger';
   del.textContent = (isSharedBase(it) && inTrackView()) ? ('شيل من ' + String(state.sel.sc.track)) : 'حذف';
   del.onclick = () => deleteItem(it); ops.appendChild(del);
@@ -1549,6 +1572,30 @@ async function callNotifyStore(kind, id) {
   }
   return { ok: false, error: last };
 }
+function storeStateId(it) { return 'store/' + String(it.id); }
+function storeStateOf(it) { const e = state.vis[storeStateId(it)]; return e ? Number(e.s) : 0; }
+function storeStateChip(it) {
+  const own = storeStateOf(it);
+  const wrap = document.createElement('span');
+  wrap.className = 'vst';
+  wrap.title = 'حالة المنتج للعملاء: ' + VIS_LABEL[own];
+  wrap.onclick = e => { e.stopPropagation(); wrap.classList.toggle('open'); };
+  [0, 1, 2].forEach(sv => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'v' + sv + (own === sv ? ' on' : '');
+    b.textContent = sv === 0 ? '✓' : sv === 1 ? '👁' : '✗';
+    b.title = VIS_TITLE[sv];
+    b.onclick = async e => {
+      e.stopPropagation();
+      wrap.classList.remove('open');
+      await setVisTargets([{ k: 'store', id: storeStateId(it) }], sv, it.title || 'منتج');
+      renderStoreRows();
+    };
+    wrap.appendChild(b);
+  });
+  return wrap;
+}
 function renderStoreRows() {
   const box = $('#storeRows');
   if (!box) return;
@@ -1568,6 +1615,7 @@ function renderStoreRows() {
       + '<label style="flex:0 0 96px"><div class="hint">السعر</div><input class="st-price" data-id="' + esc(String(it.id)) + '" inputmode="decimal" value="' + esc(moneyEG(it.price)) + '" style="width:96px"></label>'
       + '<label style="flex:0 0 120px"><div class="hint">السعر قبل الخصم</div><input class="st-was" data-id="' + esc(String(it.id)) + '" inputmode="decimal" value="' + (wasPriceOf(it) ? esc(moneyEG(wasPriceOf(it))) : '') + '" placeholder="—" style="width:120px"></label>'
       + '<span class="st-pct" data-id="' + esc(String(it.id)) + '" style="min-width:64px;font-weight:600">' + (pct ? (pct + '٪') : '—') + '</span>';
+    row.appendChild(storeStateChip(it));
     if (pct) {
       const b = document.createElement('button');
       b.className = 'btn btn-sm'; b.textContent = 'إشعار بالعرض';
@@ -1666,6 +1714,263 @@ async function openStore() {
       : ('إشعارات المتجر على ' + dv.store + ' من ' + dv.total + ' جهاز · إشعارات العروض على ' + dv.offer + ' من ' + dv.total + ' جهاز. الإعداد لكل جهاز من جوه التطبيق.');
   }
   renderStoreRows();
+}
+/* ================= نقل / نسخ ثم لصق (زي الكمبيوتر) ================= */
+function clip() { return state.clip || null; }
+function clipIds() { const c = clip(); return (c && c.ids) ? c.ids : new Set(); }
+function startClip(it, mode) {
+  const c = clip();
+  const ids = (c && c.mode === mode) ? c.ids : new Set();
+  ids.add(String(it.id));
+  state.clip = { mode: mode, ids: ids };
+  renderMain();
+  toast((mode === 'move' ? 'جاهز للنقل' : 'جاهز للنسخ') + ': ' + ids.size + ' ملف — علّم ملفات تانية لو عايز، وبعدين افتح المكان واضغط «' + (mode === 'move' ? 'نقل' : 'نسخ') + ' إلى هنا»', '');
+}
+function clearClip() { state.clip = null; renderMain(); }
+function clipTargetSc() {
+  const sel = state.sel;
+  if (!sel || !sel.sc) return null;
+  const sc = sel.sc;
+  if (sc.section === 'units' && (!sc.unit || !sc.lesson)) return { bad: 'افتح وحدة ودرس محددين الأول (الملفات بتتخزن جوه خانة الدرس).' };
+  return {
+    level: sc.level, stage: sc.stage || '', track: sc.track || '', subject: sc.subject || '',
+    section: sc.section || '', unit: sc.unit || '', lesson: sc.lesson || '', box: sc.box || '',
+    term: pickTerm(sc)
+  };
+}
+async function applyClip() {
+  const c = clip();
+  if (!c) return;
+  const t = clipTargetSc();
+  if (!t) return toast('افتح المكان اللي عايز تحط فيه الملفات الأول', 'err');
+  if (t.bad) return toast(t.bad, 'err');
+  const list = state.items.filter(x => c.ids.has(String(x.id)));
+  if (!list.length) return toast('مفيش ملفات محددة', 'err');
+  let ok = 0, bad = 0;
+  for (const it of list) {
+    try {
+      if (c.mode === 'move') { await applyMove(it, t); }
+      else { await copyItemTo(it, t); }
+      ok++;
+    } catch (e) { bad++; toast('«' + (it.title || '') + '»: ' + e.message, 'err'); }
+  }
+  state.clip = null;
+  if (ok) toast((c.mode === 'move' ? 'اتنقل ' : 'اتنسخ ') + ok + ' ملف' + (bad ? (' · فشل ' + bad) : ''), bad ? '' : 'ok');
+  clearTreeCache(); renderTree(); renderMain();
+}
+/* نسخ = صف جديد بنفس الملف (نفس الرابط، مفيش رفع تاني) */
+async function copyItemTo(it, t) {
+  const d = Object.assign({}, dOf(it));
+  delete d.track;
+  if (t.track) d.track = t.track;
+  const row = {
+    id: 'c' + Date.now() + '-' + Math.floor(100 + Math.random() * 900),
+    title: it.title || '', level: t.level, stage: t.stage, subject: t.subject, term: t.term || null,
+    file: it.file || '', active: it.active !== false, added: todayStr(), position: 0
+  };
+  if (it.academic_year) row.academic_year = it.academic_year;
+  if (t.section === 'units') {
+    row.unit = t.unit;
+    row.kind = t.box === 'video' ? 'video' : t.box === 'interactive' ? 'interactive' : 'explain';
+    d.box = t.box; d.lesson = t.lesson || '';
+  } else {
+    row.kind = kindOfSection(t.section) || it.kind || 'book';
+    d.box = row.kind;
+    delete d.lesson;
+  }
+  row.data = d;
+  const r = await sb.from('content_items').insert(row).select();
+  if (r.error) throw new Error(r.error.message);
+  const saved = (r.data && r.data[0]) ? r.data[0] : row;
+  state.items.unshift(saved);
+  const v = state.vis[it.id];
+  if (v) { state.vis[saved.id] = { s: Number(v.s), k: v.k || 'item' }; try { await persistVis(); } catch (e) { } }
+}
+function renderClipBar() {
+  let bar = document.getElementById('clipBar');
+  const c = clip();
+  if (!c) { if (bar) bar.remove(); return; }
+  if (!bar) {
+    bar = document.createElement('div');
+    bar.id = 'clipBar';
+    bar.style.cssText = 'position:fixed;bottom:0;inset-inline:0;z-index:70;display:flex;gap:10px;align-items:center;justify-content:center;flex-wrap:wrap;'
+      + 'padding:10px 14px;background:#fffdf9;border-top:1px solid var(--line);box-shadow:0 -6px 18px rgba(58,43,28,.08)';
+    document.body.appendChild(bar);
+  }
+  const t = clipTargetSc();
+  const where = (state.sel && state.sel.path) ? state.sel.path.join(' › ') : 'مفيش مكان مفتوح';
+  bar.innerHTML = '<b>' + (c.mode === 'move' ? 'نقل' : 'نسخ') + ' ' + c.ids.size + ' ملف</b>'
+    + '<span class="hint">إلى: ' + esc(where) + '</span>';
+  const go = document.createElement('button');
+  go.className = 'btn btn-primary btn-sm';
+  go.textContent = (c.mode === 'move' ? 'نقل إلى هنا' : 'نسخ إلى هنا');
+  const ready = !!(t && !t.bad && state.sel && state.sel.sc && state.sel.sc.section);
+  if (!ready) { go.disabled = true; go.style.opacity = '.45'; go.style.cursor = 'not-allowed'; }
+  go.onclick = () => { if (ready) applyClip(); };
+  bar.appendChild(go);
+  const cancel = document.createElement('button');
+  cancel.className = 'btn btn-ghost btn-sm'; cancel.textContent = 'إلغاء';
+  cancel.onclick = () => clearClip();
+  bar.appendChild(cancel);
+}
+function itemSel() { const c = clip(); return (c && c.ids) ? c.ids : new Set(); }
+function isItemSel(it) { return itemSel().has(String(it.id)); }
+function toggleItemSel(it, on) {
+  const sel = itemSel();
+  if (on) sel.add(String(it.id)); else sel.delete(String(it.id));
+  renderMain();
+}
+function clearItemSel() { itemSel().clear(); renderMain(); }
+function selItemsByIds() {
+  const ids = itemSel();
+  return state.items.filter(x => ids.has(String(x.id)));
+}
+function moveSubjectsFor(level, stage, track) {
+  if (level === 'university') return [];
+  const base = (serverSubjectList(level, stage, track) || fixedSubjects(level, stage, track) || []).slice();
+  state.items.forEach(it => {
+    if (String(it.level || '') !== String(level)) return;
+    if (String(it.stage || '') !== String(stage)) return;
+    const sb = String(it.subject || '').trim();
+    if (sb && base.indexOf(sb) < 0) base.push(sb);
+  });
+  return base;
+}
+function moveDialog(items) {
+  const first = items[0] || {};
+  const d0 = dOf(first);
+  const cur = {
+    level: String(first.level || 'secondary'),
+    stage: String(first.stage || ''),
+    track: String(d0.track || ''),
+    subject: String(first.subject || ''),
+    section: String(first.unit ? 'units' : (Object.keys(SECTION_KIND).filter(k => SECTION_KIND[k] === String(first.kind || ''))[0] || 'books')),
+    unit: String(first.unit || ''),
+    lesson: String(d0.lesson || ''),
+    box: String(d0.box || 'explain'),
+    term: String(first.term || '')
+  };
+  return new Promise(resolve => {
+    const host = $('#modalHost');
+    const levels = (state.tree.levels || []).filter(l => l.id !== 'university');
+    host.innerHTML = '<div class="modal"><div class="modal-card" style="max-width:560px"><h3>' + (items.length > 1 ? ('نقل ' + items.length + ' ملف') : 'نقل / تعديل مكان الملف') + '</h3>'
+      + '<p class="hint">اختار المكان الجديد. الملف بيتنقل بنفس بياناته (الاسم والسنة والغلاف) — مفيش نسخ ولا تكرار.</p>'
+      + '<div class="field"><label>المرحلة</label><select id="mvLevel">' + levels.map(l => '<option value="' + esc(l.id) + '"' + (l.id === cur.level ? ' selected' : '') + '>' + esc(l.short || l.name) + '</option>').join('') + '</select></div>'
+      + '<div class="field"><label>الصف</label><select id="mvStage"></select></div>'
+      + '<div class="field" id="mvTrackWrap" hidden><label>الشعبة</label><select id="mvTrack"></select></div>'
+      + '<div class="field"><label>المادة</label><select id="mvSubject"></select></div>'
+      + '<div class="field"><label>الخانة</label><select id="mvSection">' + SUBJECT_BOXES.map(b => '<option value="' + esc(b.id) + '"' + (b.id === cur.section ? ' selected' : '') + '>' + esc(b.name) + '</option>').join('') + '</select></div>'
+      + '<div class="field" id="mvUnitWrap" hidden><label>الوحدة</label><input id="mvUnit" value="' + esc(cur.unit) + '" placeholder="مثال: الوحدة الأولى"></div>'
+      + '<div class="field" id="mvLessonWrap" hidden><label>الدرس</label><input id="mvLesson" value="' + esc(cur.lesson) + '" placeholder="مثال: الدرس الأول"></div>'
+      + '<div class="field" id="mvBoxWrap" hidden><label>نوع المحتوى</label><select id="mvBox">' + LESSON_BOXES.map(b => '<option value="' + esc(b.id) + '"' + (b.id === cur.box ? ' selected' : '') + '>' + esc(b.name) + '</option>').join('') + '</select></div>'
+      + '<div class="field"><label>الترم</label><select id="mvTerm">'
+      + [['', 'من غير ترم'], ['الأول', 'الترم الأول'], ['الثاني', 'الترم التاني'], [TERM_BOTH, 'الترمين']].map(p => '<option value="' + esc(p[0]) + '"' + (p[0] === cur.term ? ' selected' : '') + '>' + esc(p[1]) + '</option>').join('')
+      + '</select></div>'
+      + '<div class="hint" id="mvMsg"></div>'
+      + '<div class="modal-acts"><button class="btn btn-primary" id="mvOk">انقل</button><button class="btn" id="mvNo">إلغاء</button></div></div></div>';
+    const lvEl = $('#mvLevel'), stEl = $('#mvStage'), trWrap = $('#mvTrackWrap'), trEl = $('#mvTrack'),
+      sbEl = $('#mvSubject'), scEl = $('#mvSection'), unWrap = $('#mvUnitWrap'), unEl = $('#mvUnit'),
+      lsWrap = $('#mvLessonWrap'), lsEl = $('#mvLesson'), bxWrap = $('#mvBoxWrap'), bxEl = $('#mvBox');
+    const isThird = () => lvEl.value === 'secondary' && stEl.value === 'الثالث';
+    const fillStages = () => {
+      const lv = levelOf(lvEl.value) || { stages: [] };
+      stEl.innerHTML = (lv.stages || []).map(x => '<option value="' + esc(x) + '">' + esc(x) + '</option>').join('');
+      if ((lv.stages || []).indexOf(cur.stage) >= 0 && lvEl.value === cur.level) stEl.value = cur.stage;
+      fillTracks();
+    };
+    const fillTracks = () => {
+      trWrap.hidden = !isThird();
+      if (!isThird()) { trEl.innerHTML = ''; fillSubjects(); return; }
+      trEl.innerHTML = TRACKS.map(t => '<option value="' + esc(t) + '">شعبة ' + esc(t) + '</option>').join('');
+      if (cur.track && TRACKS.indexOf(cur.track) >= 0) trEl.value = cur.track;
+      fillSubjects();
+    };
+    const fillSubjects = () => {
+      const list = moveSubjectsFor(lvEl.value, stEl.value, isThird() ? trEl.value : '');
+      sbEl.innerHTML = list.length
+        ? list.map(x => '<option value="' + esc(x) + '">' + esc(x) + '</option>').join('')
+        : '<option value="">— مفيش مواد —</option>';
+      if (list.indexOf(cur.subject) >= 0) sbEl.value = cur.subject;
+    };
+    const syncSection = () => {
+      const units = scEl.value === 'units';
+      unWrap.hidden = !units; lsWrap.hidden = !units; bxWrap.hidden = !units;
+    };
+    lvEl.onchange = fillStages;
+    stEl.onchange = fillTracks;
+    trEl.onchange = fillSubjects;
+    scEl.onchange = syncSection;
+    fillStages(); syncSection();
+    const done = v => { host.innerHTML = ''; resolve(v); };
+    $('#mvNo').onclick = () => done(null);
+    $('.modal', host).onclick = e => { if (e.target.classList.contains('modal')) done(null); };
+    $('#mvOk').onclick = () => {
+      const msg = $('#mvMsg');
+      const units = scEl.value === 'units';
+      if (!stEl.value) { msg.textContent = 'اختار الصف'; return; }
+      if (!sbEl.value) { msg.textContent = 'اختار المادة'; return; }
+      if (units && !unEl.value.trim()) { msg.textContent = 'اكتب اسم الوحدة'; return; }
+      if (units && !lsEl.value.trim()) { msg.textContent = 'اكتب اسم الدرس'; return; }
+      done({
+        level: lvEl.value, stage: stEl.value, track: isThird() ? trEl.value : '',
+        subject: sbEl.value, section: scEl.value,
+        unit: units ? unEl.value.trim() : '', lesson: units ? lsEl.value.trim() : '',
+        box: units ? bxEl.value : '', term: $('#mvTerm').value
+      });
+    };
+  });
+}
+async function applyMove(it, t) {
+  const patch = { level: t.level, stage: t.stage, subject: t.subject, term: t.term || null };
+  const d = Object.assign({}, dOf(it));
+  delete d.track;
+  if (t.track) d.track = t.track;
+  if (t.section === 'units') {
+    patch.unit = t.unit;
+    patch.kind = t.box === 'video' ? 'video' : t.box === 'interactive' ? 'interactive' : 'explain';
+    d.box = t.box;
+    d.lesson = t.lesson || '';
+  } else {
+    patch.unit = null;
+    patch.kind = kindOfSection(t.section) || it.kind || 'book';
+    d.box = patch.kind;
+    delete d.lesson;
+  }
+  patch.data = d;
+  const r = await sb.from('content_items').update(patch).eq('id', it.id);
+  if (r.error) throw new Error(r.error.message);
+  Object.assign(it, patch);
+  it.data = d;
+}
+async function moveItems(items) {
+  if (!items || !items.length) return;
+  const t = await moveDialog(items);
+  if (!t) return;
+  let ok = 0, bad = 0;
+  for (const it of items) {
+    try { await applyMove(it, t); ok++; } catch (e) { bad++; toast('«' + (it.title || '') + '»: ' + e.message, 'err'); }
+  }
+  if (ok) toast('اتنقل ' + ok + ' ملف' + (bad ? (' · فشل ' + bad) : ''), bad ? '' : 'ok');
+  clearTreeCache(); renderTree(); renderMain();
+}
+function moveSelected() { const list = selItemsByIds(); if (!list.length) return toast('مفيش ملفات محددة', 'err'); moveItems(list); }
+async function moveItemPos(it, dir) {
+  const list = selItems();
+  const i = list.map(x => String(x.id)).indexOf(String(it.id));
+  const j = i + dir;
+  if (i < 0 || j < 0 || j >= list.length) return;
+  const order = list.slice();
+  const tmp = order[i]; order[i] = order[j]; order[j] = tmp;
+  let pos = 0, changed = 0;
+  for (const row of order) {
+    pos += 10;
+    if (Number(row.position || 0) === pos) continue;
+    const r = await sb.from('content_items').update({ position: pos }).eq('id', row.id);
+    if (r.error) return toast('مش قادر يحفظ الترتيب: ' + r.error.message, 'err');
+    row.position = pos; changed++;
+  }
+  toast(changed ? 'اتغيّر الترتيب' : 'مفيش تغيير', changed ? 'ok' : '');
+  renderMain();
 }
 /* ================= عمليات على العناصر ================= */
 /* نسخة الشعبة (copy-on-write): بتتعمل أول مرة تتعدّل أو تتشال من جوه شعبة */
